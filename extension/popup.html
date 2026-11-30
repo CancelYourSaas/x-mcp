@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>x-mcp</title>
+  <style>
+    body { font-family: system-ui, sans-serif; width: 260px; margin: 0; padding: 14px; background: #111; color: #f5f5f5; }
+    h1 { font-size: 16px; margin: 0 0 10px; }
+    label { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
+    #status { font-size: 13px; color: #bbb; }
+    button { margin-top: 12px; background: #fff; color: #111; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>x-mcp</h1>
+  <div id="status">Checking…</div>
+  <label><input id="enabled" type="checkbox" checked /> Enabled</label>
+  <button id="reconnect" type="button">Reconnect</button>
+  <script src="popup.js"></script>
+</body>
+</html>

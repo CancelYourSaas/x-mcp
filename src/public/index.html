@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>x-mcp</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e2e2dc; --accent: #2563eb; --danger: #c0392b; --ok: #1f7a4d;
+  --p0: #2563eb; --p1: #d9480f; --p2: #0b7a75; --p3: #8e44ad; --p4: #b8860b; --p5: #c2255c; --pn: #8a8a85;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151514; --panel: #1e1e1c; --text: #ecece8; --muted: #a0a09a; --line: #34342f; --accent: #6b9bff; --danger: #ff7b6b; --ok: #5fcf9a;
+    --p0: #6b9bff; --p1: #ff9a62; --p2: #4fd1c5; --p3: #c792ea; --p4: #e6c15a; --p5: #ff7eb0; --pn: #8a8a85; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; }
+nav button { background: none; border: 0; padding: 6px 12px; border-radius: 6px; color: var(--muted); cursor: pointer; font: inherit; }
+nav button[aria-selected="true"] { background: var(--accent); color: #fff; }
+main { padding: 20px; max-width: 1200px; margin: 0 auto; }
+section[hidden] { display: none; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+input, select, textarea, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+textarea { width: 100%; min-height: 84px; resize: vertical; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; }
+button.danger { color: var(--danger); cursor: pointer; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.muted { color: var(--muted); }
+.err { color: var(--danger); }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.dow { font-size: 11px; color: var(--muted); text-align: center; padding: 2px; }
+.cell { min-height: 92px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px; overflow: hidden; }
+.cell.other { opacity: .45; }
+.cell.today { outline: 2px solid var(--accent); }
+.cell .d { font-size: 11px; color: var(--muted); }
+.chip { display: block; width: 100%; text-align: left; margin-top: 3px; padding: 2px 5px; border-radius: 4px; border: 0; border-left: 4px solid var(--c); background: var(--bg); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.sent { opacity: .75; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin: 8px 0; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; background: var(--c); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 500; }
+.draft { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--pn)); border-radius: 6px; padding: 10px; margin-bottom: 10px; background: var(--panel); }
+.count.over { color: var(--danger); font-weight: 600; }
+.warn { color: var(--danger); font-size: 12px; }
+img.thumb { max-height: 70px; border-radius: 4px; border: 1px solid var(--line); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+.charts h3 { margin: 0 0 8px; font-size: 13px; }
+svg { width: 100%; height: auto; display: block; }
+svg text { fill: var(--muted); font-size: 10px; }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 640px; width: calc(100% - 32px); }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+#toast { position: fixed; bottom: 16px; right: 16px; max-width: 420px; padding: 10px 14px; border-radius: 8px; background: var(--text); color: var(--bg); display: none; z-index: 10; }
+@media (max-width: 640px) { main { padding: 12px; } .cell { min-height: 60px; } .charts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>x-mcp</h1>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="calendar">Calendar</button>
+    <button role="tab" data-tab="schedule">Schedule</button>
+    <button role="tab" data-tab="generate">Generate</button>
+    <button role="tab" data-tab="graphs">Graphs</button>
+    <button role="tab" data-tab="projects">Projects</button>
+  </nav>
+  <span class="muted" id="status"></span>
+</header>
+<main>
+  <section id="tab-calendar" hidden>
+    <div class="panel">
+      <div class="row">
+        <button id="cal-prev" aria-label="Previous">&larr;</button>
+        <strong id="cal-title"></strong>
+        <button id="cal-next" aria-label="Next">&rarr;</button>
+        <button id="cal-today">Today</button>
+        <label>View <select id="cal-mode"><option value="month">Month grid</option><option value="week">Week list</option></select></label>
+      </div>
+      <div class="legend" id="cal-legend"></div>
+      <div id="cal-body"></div>
+    </div>
+    <div class="panel" id="cal-detail" hidden></div>
+  </section>
+
+  <section id="tab-schedule" hidden>
+    <div class="panel">
+      <div class="row"><strong>Scheduled and sending</strong><button id="sched-refresh">Refresh</button></div>
+      <div id="sched-body"></div>
+    </div>
+  </section>
+
+  <section id="tab-generate" hidden>
+    <div class="panel">
+      <div class="row">
+        <label>Project <select id="gen-project"></select></label>
+        <label>Start date <input type="date" id="gen-start"></label>
+        <label>Days <input type="number" id="gen-days" min="1" max="30" value="5" style="width:70px"></label>
+        <label>Posts per day <input type="number" id="gen-perday" min="1" max="5" value="1" style="width:70px"></label>
+        <button class="primary" id="gen-go">Generate drafts</button>
+      </div>
+      <p class="muted">Drafts are written by Claude from the project brief. Nothing is created or published until you schedule.</p>
+      <div id="gen-msg"></div>
+    </div>
+    <div id="gen-drafts"></div>
+    <div class="row" id="gen-actions" hidden>
+      <button class="primary" id="gen-schedule">Schedule selected...</button>
+      <span class="muted" id="gen-selected"></span>
+    </div>
+  </section>
+
+  <section id="tab-graphs" hidden>
+    <div class="row" style="margin-bottom:10px"><button id="graphs-refresh">Refresh</button><span class="muted" id="graphs-note"></span></div>
+    <div class="charts" id="graphs-body"></div>
+  </section>
+
+  <section id="tab-projects" hidden>
+    <div id="proj-body"></div>
+    <div class="panel"><strong>Add project</strong><div id="proj-new"></div></div>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <h3 style="margin-top:0">Confirm scheduling</h3>
+  <div id="confirm-body"></div>
+  <div class="row" style="margin-top:12px;justify-content:flex-end">
+    <button id="confirm-cancel">Cancel</button>
+    <button class="primary" id="confirm-ok">Confirm and schedule</button>
+  </div>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const pad = (n) => String(n).padStart(2, '0');
+const dayStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const inputTime = (iso) => { const d = new Date(iso); return `${dayStr(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmt = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') for (const [sk, sv] of Object.entries(v)) { if (sk.startsWith('--')) el.style.setProperty(sk, sv); else el.style[sk] = sv; }
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+let toastTimer;
+function toast(msg, bad) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.style.background = bad ? 'var(--danger)' : 'var(--text)';
+  t.style.color = bad ? '#fff' : 'var(--bg)';
+  t.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = 'none'; }, bad ? 8000 : 3500);
+}
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+// ---------- projects / colours ----------
+let projects = [];
+const colorOf = (name) => {
+  const i = projects.findIndex((p) => p.name === name);
+  return i < 0 ? 'var(--pn)' : `var(--p${i % 6})`;
+};
+async function loadProjects() { projects = (await api('GET', '/api/projects')).projects; }
+
+// ---------- tabs ----------
+const tabs = { calendar: renderCalendar, schedule: renderSchedule, generate: renderGenerate, graphs: renderGraphs, projects: renderProjects };
+async function show(name) {
+  for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
+  for (const n of Object.keys(tabs)) $(`#tab-${n}`).hidden = n !== name;
+  try { localStorage.setItem('xmcp-tab', name); } catch { /* ignore */ }
+  await guard(async () => { await loadProjects(); await tabs[name](); })();
+}
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) show(b.dataset.tab); });
+
+// ---------- calendar ----------
+let calAnchor = new Date();
+const legend = () => $('#cal-legend').replaceChildren(...projects.map((p) => h('span', { style: { '--c': colorOf(p.name) } }, h('span', { class: 'dot' }), p.name)), h('span', { style: { '--c': 'var(--pn)' } }, h('span', { class: 'dot' }), 'no project'));
+
+function chip(it, full) {
+  const label = `${new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ${full ? it.text : it.text.slice(0, 60)}`;
+  return h('button', { class: `chip ${it.kind}`, style: { '--c': colorOf(it.project) }, title: `${it.kind}: ${it.text}`, onclick: () => detail(it) }, it.kind === 'sent' ? 'sent ' : '', label);
+}
+function detail(it) {
+  const box = $('#cal-detail');
+  box.hidden = false;
+  box.replaceChildren(
+    h('div', { class: 'row' }, h('strong', {}, it.kind === 'sent' ? 'Sent' : `Scheduled (${it.status})`), h('span', { class: 'muted' }, fmt(it.at)), it.project ? h('span', {}, `project: ${it.project}`) : null),
+    h('p', { style: { whiteSpace: 'pre-wrap' } }, it.text),
+    it.url ? h('a', { href: it.url, target: '_blank', rel: 'noopener' }, it.url) : null,
+    it.metrics ? h('div', { class: 'muted' }, `${it.metrics.likes || 0} likes, ${it.metrics.replies || 0} replies, ${it.metrics.reposts || 0} reposts, ${it.metrics.views || 0} views`) : null,
+  );
+}
+
+async function renderCalendar() {
+  const mode = $('#cal-mode').value;
+  let from; let to; let title;
+  if (mode === 'month') {
+    const first = new Date(calAnchor.getFullYear(), calAnchor.getMonth(), 1);
+    const last = new Date(calAnchor.getFullYear(), calAnchor.getMonth() + 1, 0);
+    from = new Date(first); from.setDate(first.getDate() - ((first.getDay() + 6) % 7));
+    to = new Date(last); to.setDate(last.getDate() + (6 - ((last.getDay() + 6) % 7)));
+    title = first.toLocaleString([], { month: 'long', year: 'numeric' });
+  } else {
+    from = new Date(calAnchor); from.setDate(calAnchor.getDate() - ((calAnchor.getDay() + 6) % 7));
+    to = new Date(from); to.setDate(from.getDate() + 6);
+    title = `Week of ${from.toLocaleDateString([], { dateStyle: 'medium' })}`;
+  }
+  $('#cal-title').textContent = title;
+  legend();
+  const cal = await api('GET', `/api/calendar?from=${dayStr(from)}&to=${dayStr(to)}`);
+  const today = dayStr(new Date());
+  const body = $('#cal-body');
+  if (mode === 'month') {
+    const grid = h('div', { class: 'grid' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => h('div', { class: 'dow' }, d)));
+    for (const d of cal.days) {
+      const dt = new Date(`${d.date}T12:00`);
+      grid.append(h('div', { class: `cell${dt.getMonth() !== calAnchor.getMonth() ? ' other' : ''}${d.date === today ? ' today' : ''}` }, h('div', { class: 'd' }, dt.getDate()), d.items.map((it) => chip(it, false))));
+    }
+    body.replaceChildren(grid);
+  } else {
+    body.replaceChildren(...cal.days.map((d) => h('div', { class: 'cell', style: { minHeight: 'auto', marginBottom: '6px' } },
+      h('div', { class: 'd' }, new Date(`${d.date}T12:00`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })),
+      d.items.length ? d.items.map((it) => chip(it, true)) : h('div', { class: 'muted' }, 'nothing'))));
+  }
+  $('#status').textContent = `${cal.total} post(s) in view`;
+}
+$('#cal-prev').onclick = () => { if ($('#cal-mode').value === 'month') calAnchor = new Date(calAnchor.getFullYear(), calAnchor.getMonth() - 1, 1); else calAnchor.setDate(calAnchor.getDate() - 7); guard(renderCalendar)(); };
+$('#cal-next').onclick = () => { if ($('#cal-mode').value === 'month') calAnchor = new Date(calAnchor.getFullYear(), calAnchor.getMonth() + 1, 1); else calAnchor.setDate(calAnchor.getDate() + 7); guard(renderCalendar)(); };
+$('#cal-today').onclick = () => { calAnchor = new Date(); guard(renderCalendar)(); };
+$('#cal-mode').onchange = guard(renderCalendar);
+
+// ---------- schedule list ----------
+async function renderSchedule() {
+  const q = await api('GET', '/api/queue');
+  const body = $('#sched-body');
+  if (!q.items.length) { body.replaceChildren(h('p', { class: 'muted' }, 'The queue is empty.')); return; }
+  const rows = q.items.map((it) => {
+    const when = h('input', { type: 'datetime-local', value: it.scheduledFor ? inputTime(it.scheduledFor) : '' });
+    const editable = it.status === 'queued';
+    return h('tr', {},
+      h('td', {}, editable ? when : h('span', { class: 'muted' }, it.status)),
+      h('td', {}, it.project ? h('span', { style: { '--c': colorOf(it.project) } }, h('span', { class: 'dot' }), it.project) : h('span', { class: 'muted' }, '-')),
+      h('td', {}, h('span', { class: 'muted' }, it.type === 'reply' ? 'reply: ' : ''), it.text),
+      h('td', { class: 'row' },
+        editable ? h('button', { onclick: guard(async () => {
+          if (!when.value) throw new Error('pick a time first');
+          await api('POST', '/api/reschedule', { jobId: it.id, at: when.value });
+          toast('Rescheduled');
+          await renderSchedule();
+        }) }, 'Reschedule') : null,
+        editable ? h('button', { class: 'danger', onclick: guard(async () => {
+          if (!confirm('Remove this from the queue? It becomes a draft.')) return;
+          await api('POST', '/api/unschedule', { jobId: it.id });
+          toast('Removed from queue');
+          await renderSchedule();
+        }) }, 'Remove') : null));
+  });
+  body.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Project', 'Text', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
+}
+$('#sched-refresh').onclick = guard(renderSchedule);
+
+// ---------- generate ----------
+let drafts = [];
+const HOURS = [9, 13, 17, 20, 11];
+
+async function renderGenerate() {
+  const sel = $('#gen-project');
+  const prev = sel.value;
+  sel.replaceChildren(...projects.map((p) => h('option', { value: p.name }, p.name)));
+  if (prev) sel.value = prev;
+  if (!$('#gen-start').value) { const t = new Date(); t.setDate(t.getDate() + 1); $('#gen-start').value = dayStr(t); }
+}
+
+function draftCard(d, i) {
+  const ta = h('textarea', { oninput: () => { d.text = ta.value; counter(); } });
+  ta.value = d.text;
+  const count = h('span', { class: 'count' });
+  const counter = () => { count.textContent = `${d.text.length}/280`; count.classList.toggle('over', d.text.length > 280); };
+  counter();
+  const when = h('input', { type: 'datetime-local', value: d.at, onchange: (e) => { d.at = e.target.value; } });
+  const prev = h('div', {});
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', onchange: () => {
+    const f = file.files[0];
+    if (!f) { d.imageDataUrl = null; prev.replaceChildren(); return; }
+    if (f.size > 5 * 1024 * 1024) { toast('Image is over 5 MB', true); file.value = ''; return; }
+    const r = new FileReader();
+    r.onload = () => { d.imageDataUrl = r.result; prev.replaceChildren(h('img', { class: 'thumb', src: r.result, alt: 'attached image' })); };
+    r.readAsDataURL(f);
+  } });
+  return h('div', { class: 'draft', style: { '--c': colorOf(d.project) } },
+    h('div', { class: 'row' },
+      h('label', { style: { flexDirection: 'row', alignItems: 'center', gap: '6px' } }, h('input', { type: 'checkbox', checked: d.include, onchange: (e) => { d.include = e.target.checked; selectedCount(); } }), `Day ${d.day} (${d.date})`),
+      h('label', {}, 'Publish at', when), count),
+    ta,
+    d.problems.length ? h('div', { class: 'warn' }, d.problems.join('; ')) : null,
+    d.imageIdea ? h('div', { class: 'muted' }, `Image idea: ${d.imageIdea}`) : null,
+    h('div', { class: 'row' }, h('label', {}, 'Attach image', file), prev));
+}
+const selectedCount = () => { $('#gen-selected').textContent = `${drafts.filter((d) => d.include).length} of ${drafts.length} selected`; };
+
+$('#gen-go').onclick = guard(async () => {
+  const btn = $('#gen-go');
+  const project = $('#gen-project').value;
+  btn.disabled = true;
+  $('#gen-msg').textContent = 'Generating with Claude, this can take a minute...';
+  try {
+    const out = await api('POST', '/api/generate', { project, days: Number($('#gen-days').value), perDay: Number($('#gen-perday').value), startDate: $('#gen-start').value || undefined });
+    const perDayIdx = {};
+    drafts = out.drafts.map((d) => {
+      const n = (perDayIdx[d.date] = (perDayIdx[d.date] || 0) + 1);
+      return { ...d, project, include: true, imageDataUrl: null, at: `${d.date}T${pad(HOURS[(n - 1) % HOURS.length])}:00` };
+    });
+    $('#gen-drafts').replaceChildren(...drafts.map(draftCard));
+    $('#gen-actions').hidden = false;
+    selectedCount();
+    $('#gen-msg').textContent = `${drafts.length} draft(s) from ${out.model}. Edit freely, then schedule.`;
+  } catch (e) {
+    $('#gen-msg').replaceChildren(h('span', { class: 'err' }, e.message));
+  } finally { btn.disabled = false; }
+});
+
+function payload(confirmFlag) {
+  return { confirm: confirmFlag, posts: drafts.filter((d) => d.include).map((d) => ({ text: d.text, at: d.at || undefined, project: d.project, imageDataUrl: d.imageDataUrl || undefined })) };
+}
+$('#gen-schedule').onclick = guard(async () => {
+  const body = payload(false);
+  if (!body.posts.length) throw new Error('nothing selected');
+  const pv = await api('POST', '/api/schedule', body); // preview: changes nothing
+  $('#confirm-body').replaceChildren(h('p', {}, `${pv.count} post(s) will be queued for publishing on X:`), ...pv.posts.map((p) => h('div', { class: 'draft', style: { '--c': colorOf(p.project) } },
+    h('div', { class: 'muted' }, `${p.at.startsWith('best') ? p.at : fmt(p.at)}${p.image ? ` - image: ${p.image}` : ''}`), h('div', { style: { whiteSpace: 'pre-wrap' } }, p.text))));
+  $('#confirm').showModal();
+});
+$('#confirm-cancel').onclick = () => $('#confirm').close();
+$('#confirm-ok').onclick = guard(async () => {
+  const btn = $('#confirm-ok');
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/schedule', payload(true));
+    $('#confirm').close();
+    toast(`Scheduled ${r.count} post(s)`);
+    drafts = drafts.filter((d) => !d.include);
+    $('#gen-drafts').replaceChildren(...drafts.map(draftCard));
+    selectedCount();
+  } finally { btn.disabled = false; }
+});
+
+// ---------- graphs (inline SVG) ----------
+const NS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+function barChart({ title, items, color, width = 520, height = 200, labelEvery = 5, note }) {
+  const padL = 30; const padB = 22; const padT = 8;
+  const max = Math.max(1, ...items.map((i) => i.value));
+  const bw = Math.min((width - padL) / Math.max(items.length, 1), 48);
+  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': title });
+  for (const frac of [...new Set([0, Math.round(max / 2) / max, 1])]) {
+    const y = padT + (height - padB - padT) * (1 - frac);
+    root.append(svg('line', { x1: padL, x2: width, y1: y, y2: y, stroke: 'var(--line)' }), svg('text', { x: padL - 4, y: y + 3, 'text-anchor': 'end' }, Math.round(max * frac)));
+  }
+  items.forEach((it, i) => {
+    const bh = (height - padB - padT) * (it.value / max);
+    root.append(svg('rect', { x: padL + i * bw + 1, y: height - padB - bh, width: Math.max(bw - 2, 1), height: bh, rx: 2, fill: it.color || color }, svg('title', {}, `${it.label}: ${it.value}`)));
+    if (i % labelEvery === 0) root.append(svg('text', { x: padL + i * bw + bw / 2, y: height - 8, 'text-anchor': 'middle' }, it.label));
+  });
+  return h('div', { class: 'panel' }, h('h3', {}, title), items.some((i) => i.value > 0) ? root : h('p', { class: 'muted' }, note || 'No data yet.'));
+}
+
+async function renderGraphs() {
+  const s = await api('GET', '/api/stats?days=30');
+  $('#graphs-note').textContent = `Today: ${s.today.posts?.done ?? 0} post(s) and ${s.today.replies?.done ?? 0} reply(ies) sent`;
+  const perDay = barChart({ title: 'Posts sent per day (last 30 days)', color: 'var(--accent)', items: s.days.map((d) => ({ label: d.date.slice(5), value: d.count })), labelEvery: 5 });
+  const projNames = Object.keys(s.perProject);
+  const perProj = barChart({ title: 'Posts per project (last 30 days)', color: 'var(--accent)', labelEvery: 1, note: 'No sent posts yet.',
+    items: projNames.map((n) => ({ label: n.length > 10 ? `${n.slice(0, 9)}.` : n, value: s.perProject[n], color: colorOf(n) })) });
+  const eng = barChart({ title: 'Engagement per sent post (likes + 2*replies + 3*reposts)', color: 'var(--p2)', labelEvery: Math.max(1, Math.ceil(s.engagement.length / 8)),
+    note: 'No engagement metrics scraped yet.', items: s.engagement.map((e) => ({ label: e.at.slice(5, 10), value: e.score, color: colorOf(e.project) })) });
+  const hours = barChart({ title: "Best hours (today's activity from xgorithm)", color: 'var(--p4)', labelEvery: 3, note: 'No activity recorded today.',
+    items: (s.hourly || []).map((x) => ({ label: `${x.hour}h`, value: (x.posts || 0) + (x.replies || 0) })) });
+  $('#graphs-body').replaceChildren(perDay, perProj, eng, hours);
+}
+$('#graphs-refresh').onclick = guard(renderGraphs);
+
+// ---------- projects ----------
+function projectForm(p, isNew) {
+  const f = {
+    name: h('input', { value: p.name || '', readonly: !isNew, placeholder: 'name' }),
+    brief: h('textarea', { placeholder: 'What it does, factually. Generation refuses without a brief.' }),
+    url: h('input', { value: p.url || '', placeholder: 'https://' }),
+    waitlistUrl: h('input', { value: p.waitlistUrl || '', placeholder: 'https://' }),
+    launchStatus: h('select', {}, ['pre-launch', 'waitlist', 'beta', 'launched'].map((s) => h('option', { value: s }, s))),
+  };
+  f.brief.value = p.brief || '';
+  f.launchStatus.value = p.launchStatus || 'pre-launch';
+  return h('div', { class: isNew ? '' : 'panel', style: isNew ? {} : { borderLeft: `4px solid ${colorOf(p.name)}` } },
+    h('div', { class: 'row' }, h('label', {}, 'Name', f.name), h('label', {}, 'Launch status', f.launchStatus), h('label', {}, 'URL', f.url), h('label', {}, 'Waitlist URL', f.waitlistUrl),
+      !isNew ? h('span', { class: 'muted' }, `${p.posts || 0} post(s) via x-mcp`) : null),
+    h('label', {}, 'Brief', f.brief),
+    h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'primary', onclick: guard(async () => {
+      await api('PUT', '/api/projects', { name: f.name.value, brief: f.brief.value, url: f.url.value, waitlistUrl: f.waitlistUrl.value, launchStatus: f.launchStatus.value });
+      toast('Saved');
+      await loadProjects();
+      await renderProjects();
+    }) }, 'Save')));
+}
+async function renderProjects() {
+  $('#proj-body').replaceChildren(...projects.map((p) => projectForm(p, false)));
+  $('#proj-new').replaceChildren(projectForm({}, true));
+}
+
+let startTab = 'calendar';
+try { const t = localStorage.getItem('xmcp-tab'); if (t in tabs) startTab = t; } catch { /* ignore */ }
+show(startTab);
+</script>
+</body>
+</html>

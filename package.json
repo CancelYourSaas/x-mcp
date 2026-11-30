@@ -1,0 +1,22 @@
+{
+  "name": "x-mcp",
+  "version": "0.1.0",
+  "main": "src/mcp.js",
+  "scripts": {
+    "start": "node src/web.js",
+    "mcp": "node src/mcp.js",
+    "test": "node --test test/*.test.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "description": "Claude MCP, tools, and a lightweight Chrome extension that performs actions on X",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.31.0",
+    "ws": "^8.22.0",
+    "zod": "^4.6.5"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
