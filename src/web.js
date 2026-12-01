@@ -91,17 +91,16 @@ module.exports = { createWebServer, startWeb };
 if (require.main === module) {
   (async () => {
     const { loadConfig } = require('./config');
-    const { XgorithmClient } = require('./client');
-    const { createStore } = require('./store');
     const { createCore } = require('./core');
     const { createExtensionBridge } = require('./bridge');
     const cfg = loadConfig();
-    const extension = await createExtensionBridge().catch((err) => {
+    const accounts = require('./accounts').createAccounts(cfg);
+    const extension = await createExtensionBridge({ onAccount: accounts.setCurrent }).catch((err) => {
       console.error(`x-mcp extension bridge did not start: ${err.message}`);
       return null;
     });
-    const core = createCore({ client: new XgorithmClient(cfg), store: createStore(cfg.dataDir), extension, env: cfg.env });
+    const core = createCore({ client: require('./local').createBackend(cfg, { accounts, extension }), store: accounts.store, cache: accounts.cache, extension, env: cfg.env });
     await startWeb({ core, port: cfg.port });
-    console.log(`x-mcp web UI: http://127.0.0.1:${cfg.port}  (xgorithm: ${cfg.url})`);
+    console.log(`x-mcp web UI: http://127.0.0.1:${cfg.port}  (backend: ${cfg.backend})`);
   })().catch((err) => { console.error(err.message); process.exit(1); });
 }

@@ -36,11 +36,13 @@ function loadConfig({ root = ROOT, env = process.env } = {}) {
   return {
     cache: {
       enabled: cacheMode === 'on',
-      ttlMinutes: num('X_MCP_CACHE_TTL_MINUTES', 15),
+      ttlMinutes: num('X_MCP_CACHE_TTL_MINUTES', 1440), // scrapes are reused for a day; refresh:true rescrapes
       maxPosts: num('X_MCP_CACHE_MAX_POSTS', 5000),
       maxAgeDays: num('X_MCP_CACHE_MAX_AGE_DAYS', 30),
       file: path.resolve(root, get('X_MCP_CACHE_FILE', path.join(path.relative(root, dataDir) || '.', 'cache.json'))),
     },
+    // local (default): x-mcp keeps its own data; xgorithm: the old dashboard server at XGORITHM_URL
+    backend: String(get('X_MCP_BACKEND', 'local')).toLowerCase(),
     url: get('XGORITHM_URL', 'http://127.0.0.1:3920'),
     email: get('XGORITHM_EMAIL'),
     password: get('XGORITHM_PASSWORD'),

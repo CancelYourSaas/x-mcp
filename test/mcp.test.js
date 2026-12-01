@@ -29,7 +29,7 @@ const EXPECTED = [
   'my_latest_posts', 'post', 'reply', 'quote', 'post_thread', 'follow', 'unfollow', 'delete_post', 'update_bio', 'update_avatar', 'join_community', 'followers', 'reload_extension',
   'sources', 'source_posts', 'add_source', 'remove_source', 'settings', 'update_settings',
   'writing_rules', 'communities', 'add_community', 'remove_community', 'discover_communities', 'cache_stats', 'clear_cache', 'search_posts', 'my_replies',
-  'x_status', 'x_login',
+  'x_status', 'repost', 'like', 'my_following', 'my_communities',
 ].sort();
 
 test('exposes exactly the documented tools with descriptions', async () => {
@@ -38,7 +38,7 @@ test('exposes exactly the documented tools with descriptions', async () => {
   assert.deepEqual(tools.map((t) => t.name).sort(), EXPECTED);
   for (const t of tools) assert.ok(t.description.length > 20, t.name);
   const reads = tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort();
-  assert.deepEqual(reads, ['cache_stats', 'calendar', 'communities', 'followers', 'harvest_status', 'my_latest_posts', 'my_replies', 'projects', 'queue', 'reply_opportunities', 'search_posts', 'settings', 'source_posts', 'sources', 'stats', 'top_posts', 'writing_rules', 'x_status']);
+  assert.deepEqual(reads, ['cache_stats', 'calendar', 'communities', 'followers', 'harvest_status', 'my_following', 'my_latest_posts', 'my_replies', 'projects', 'queue', 'reply_opportunities', 'search_posts', 'settings', 'source_posts', 'sources', 'stats', 'top_posts', 'writing_rules', 'x_status']);
   await m.close();
 });
 

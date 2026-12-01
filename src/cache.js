@@ -11,8 +11,12 @@ const statusId = (url) => String(url || '').match(/status\/(\d+)/)?.[1] || null;
 
 function createCache({ file, enabled = true, ttlMinutes = 15, maxPosts = 5000, maxAgeDays = 30, now = () => new Date() } = {}) {
   let data = null;
+  let seen = null;
+  // ponytail: change check by inode+mtime+size, no lock; a same-size rewrite in the same few ms can be missed. Use SQLite if that ever bites.
+  const stamp = () => { try { const st = fs.statSync(file); return `${st.ino}:${st.mtimeMs}:${st.size}`; } catch { return 'none'; } };
+  // Re-read when another x-mcp process saved a scrape, so a second Claude session reuses it instead of rescraping.
   const load = () => {
-    if (data) return data;
+    if (data && (!enabled || !file || stamp() === seen)) return data;
     data = { snapshots: {}, posts: {} };
     if (enabled && file && fs.existsSync(file)) {
       try {
@@ -22,6 +26,7 @@ function createCache({ file, enabled = true, ttlMinutes = 15, maxPosts = 5000, m
         throw new Error(`${file} is not valid JSON (${err.message}); fix or delete it`);
       }
     }
+    seen = file ? stamp() : null;
     return data;
   };
   const write = () => {
@@ -29,6 +34,7 @@ function createCache({ file, enabled = true, ttlMinutes = 15, maxPosts = 5000, m
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data));
     fs.renameSync(tmp, file);
+    seen = stamp();
   };
   const prune = () => {
     const d = data;

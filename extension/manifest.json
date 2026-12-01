@@ -5,6 +5,7 @@
   "description": "Performs X actions requested by the local x-mcp server",
   "permissions": [
     "storage",
+    "cookies",
     "tabs",
     "scripting",
     "alarms",
@@ -19,7 +20,6 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_popup": "popup.html",
     "default_title": "x-mcp"
   },
   "content_scripts": [

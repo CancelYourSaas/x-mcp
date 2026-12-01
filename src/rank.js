@@ -62,7 +62,7 @@ function replyOpportunities(candidates, { topic, group, limit = 10, ownerHandle,
   for (const j of jobs) {
     if (j.type !== 'reply') continue;
     const key = tweetKey(j.tweetUrl || j.targetMeta?.tweetUrl || j.targetMeta?.url);
-    if (['queued', 'sending', 'done'].includes(j.status)) inFlight.add(key);
+    if (['queued', 'sending', 'done', 'unconfirmed'].includes(j.status)) inFlight.add(key);
     else if (j.status === 'draft') drafts.set(key, j);
   }
   const pool = candidates.filter((c) => {

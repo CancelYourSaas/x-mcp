@@ -264,7 +264,8 @@ function textOf(el) {
 
 function scrapeArticles(maxCards = 30, profileHandle = null) {
   const profile = profileHandle ? String(profileHandle).replace(/^@/, '').toLowerCase() : null;
-  const articles = [...document.querySelectorAll('article[data-testid="tweet"], article')].slice(0, maxCards);
+  // Skip articles nested in another one: in the new layout a quoted post is its own <article>.
+  const articles = [...document.querySelectorAll('article[data-testid="tweet"], article')].filter((a) => !a.parentElement?.closest('article')).slice(0, maxCards);
   const out = [];
   for (const article of articles) {
     const socialCtx = article.querySelector('[data-testid="socialContext"]');
@@ -278,7 +279,9 @@ function scrapeArticles(maxCards = 30, profileHandle = null) {
     const primary = parseStatusLink(primaryLink?.getAttribute('href') || '');
     if (!primary) continue;
 
-    const textEls = [...article.querySelectorAll('[data-testid="tweetText"]')];
+    // New X UI (2026-12): no test ids; the post text is div[dir=auto][lang].
+    let textEls = [...article.querySelectorAll('[data-testid="tweetText"]')];
+    if (!textEls.length) textEls = [...article.querySelectorAll('div[dir="auto"][lang]')];
     let commentary = '';
     let targetText = '';
     let target = null;
@@ -307,12 +310,15 @@ function scrapeArticles(maxCards = 30, profileHandle = null) {
     const likeLabel =
       article.querySelector('[data-testid="like"]')?.getAttribute('aria-label') ||
       article.querySelector('[aria-label*="Like"]')?.getAttribute('aria-label') ||
+      article.querySelector('[data-engagement-action="like"] [aria-label]')?.getAttribute('aria-label') ||
       '';
     const replyLabel =
       article.querySelector('[data-testid="reply"]')?.getAttribute('aria-label') ||
+      article.querySelector('[data-engagement-action="reply"] [aria-label]')?.getAttribute('aria-label') ||
       '';
     const repostLabel =
       article.querySelector('[data-testid="retweet"]')?.getAttribute('aria-label') ||
+      article.querySelector('[data-engagement-action="retweet"] [aria-label]')?.getAttribute('aria-label') ||
       '';
 
     const metrics = {
@@ -327,6 +333,8 @@ function scrapeArticles(maxCards = 30, profileHandle = null) {
     if (showMoreLink) metrics.truncated = true;
     const timeEl = [...article.querySelectorAll('time[datetime]')].find(isOutsideQuote);
     if (timeEl) metrics.postedAt = timeEl.getAttribute('datetime');
+    // No <time> in the new UI: the status id is a snowflake that encodes the post time.
+    else { try { metrics.postedAt = new Date(Number((BigInt(primary.tweetId) >> 22n) + 1288834974657n)).toISOString(); } catch { /* not a snowflake */ } }
     const analyticsLink = [...article.querySelectorAll('a[href$="/analytics"]')].find(isOutsideQuote);
     const views = parseCount(analyticsLink?.getAttribute('aria-label') || '');
     if (views > 0) metrics.views = views;
@@ -436,11 +444,11 @@ async function executeInstruction(instruction) {
       await sleep(3500);
     }
     // Lists lazy-load: scroll a few times so more than the first screen is read.
-    for (let i = 0; i < 3; i++) { window.scrollBy(0, window.innerHeight); await sleep(1200); }
+    if (!instruction.probe) for (let i = 0; i < 3; i++) { window.scrollBy(0, window.innerHeight); await sleep(1200); }
     const communities = scrapeJoinedCommunities(instruction.maxCards || 50);
     // Debug breadcrumb: the target URL is unverified, so when nothing is found
     // we need to know what page actually rendered rather than guess again blind.
-    return { communities, debugUrl: location.href, debugTitle: document.title };
+    return { communities, debugUrl: location.href, debugTitle: document.title, ...(instruction.debug ? { pageText: (document.querySelector('main') || document.body).innerText.slice(0, 2500) } : {}), ...(instruction.probe ? { probeHtml: [...document.querySelectorAll(instruction.probe)].slice(0, 3).map((e) => e.outerHTML.replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/<img[^>]*>/g, '<img/>').replace(/ (class|style|srcset)="[^"]*"/g, '').replace(/<style[\s\S]*?<\/style>/g, '').slice(0, instruction.probeMax || 15000)) } : {}) };
   }
 
   if (instruction.type === 'scrape_feed' || instruction.type === 'scrape_search') {
@@ -493,6 +501,7 @@ async function executeInstruction(instruction) {
       // false = stopped at the maxPages cap with more timeline left; the caller asks before going deeper.
       reachedEnd,
       pageUrl: location.href,
+      ...(instruction.debug ? { articleHtml: [...document.querySelectorAll('article')].slice(0, 2).map((a) => a.outerHTML.replace(/<svg[\s\S]*?<\/svg>/g, '<svg/>').replace(/ (class|style)="[^"]*"/g, '').slice(0, 12000)) } : {}),
       scroll: { y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight, articles: document.querySelectorAll('article').length, hidden: document.hidden },
     };
   }

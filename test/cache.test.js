@@ -100,7 +100,7 @@ test('a corrupt cache file is an error that names the file', () => {
 test('config: cache settings, defaults and validation', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-cfg-'));
   const d = loadConfig({ root, env: {} }).cache;
-  assert.deepEqual({ ...d, file: path.relative(root, d.file) }, { enabled: true, ttlMinutes: 15, maxPosts: 5000, maxAgeDays: 30, file: path.join('data', 'cache.json') });
+  assert.deepEqual({ ...d, file: path.relative(root, d.file) }, { enabled: true, ttlMinutes: 1440, maxPosts: 5000, maxAgeDays: 30, file: path.join('data', 'cache.json') });
   const c = loadConfig({ root, env: { X_MCP_CACHE: 'off', X_MCP_CACHE_TTL_MINUTES: '5', X_MCP_CACHE_MAX_POSTS: '10', X_MCP_CACHE_MAX_AGE_DAYS: '2', X_MCP_CACHE_FILE: 'c.json' } }).cache;
   assert.deepEqual({ ...c, file: path.basename(c.file) }, { enabled: false, ttlMinutes: 5, maxPosts: 10, maxAgeDays: 2, file: 'c.json' });
   assert.throws(() => loadConfig({ root, env: { X_MCP_CACHE: 'maybe' } }), /X_MCP_CACHE/);

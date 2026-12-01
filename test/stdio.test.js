@@ -14,13 +14,13 @@ test('the real stdio entrypoint serves tools against the fake xgorithm', async (
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [path.join(__dirname, '..', 'src', 'mcp.js')],
-    env: { ...process.env, XGORITHM_URL: fake.url, XGORITHM_EMAIL: EMAIL, XGORITHM_PASSWORD: PASSWORD, X_MCP_DATA_DIR: dataDir },
+    env: { ...process.env, X_MCP_BACKEND: 'xgorithm', XGORITHM_URL: fake.url, XGORITHM_EMAIL: EMAIL, XGORITHM_PASSWORD: PASSWORD, X_MCP_DATA_DIR: dataDir },
     stderr: 'ignore',
   });
   const client = new Client({ name: 'stdio-test', version: '0' });
   await client.connect(transport);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 51);
+  assert.equal(tools.length, 54);
   const res = await client.callTool({ name: 'queue', arguments: {} });
   assert.match(res.content[0].text, /Queued via stdio/);
   const pre = await client.callTool({ name: 'post_all_queued', arguments: {} });

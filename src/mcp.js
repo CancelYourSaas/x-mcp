@@ -12,12 +12,12 @@ const longFormArg = z.boolean().optional().describe('Allow texts over 280 charac
 const limitArg = (d) => z.number().int().min(1).max(50).optional().describe(`Max results (default ${d}).`);
 const post = z.object({
   text: z.string().describe('Exact post text.'),
-  at: z.string().optional().describe('When to publish: ISO time or local "YYYY-MM-DD HH:mm". Omit to let xgorithm pick the best-hour slot.'),
+  at: z.string().optional().describe('When to publish: ISO time or local "YYYY-MM-DD HH:mm". Omit for the next free slot in your post window.'),
   imagePath: z.string().optional().describe('Absolute path to a png/jpg/gif/webp (max 5 MB) to attach.'),
   project: z.string().optional().describe('Project name, for the calendar colour and graphs.'),
 });
 
-const imagesArg = z.array(z.string()).max(4).optional().describe('Up to 4 absolute paths to png/jpg/gif/webp files (max 5 MB each) to attach.');
+const imagesArg = z.array(z.string()).max(4).optional().describe('Absolute paths of media to attach: up to 4 png/jpg/gif/webp images (max 5 MB each), or one mp4/mov/webm video (max 15 MB).');
 const communityArg = z.string().optional().describe('Community name or id to post into instead of your wall (matched ignoring case, spaces and punctuation).');
 const atArg = z.string().optional().describe('Schedule for this time (ISO or local "YYYY-MM-DD HH:mm") instead of posting now. Not combinable with community.');
 const tweetUrlArg = z.string().describe('https://x.com/<user>/status/<id> of the post or comment.');
@@ -39,7 +39,8 @@ function createMcpServer(core) {
         }
         return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
       } catch (err) {
-        return { isError: true, content: [{ type: 'text', text: err.message || String(err) }] };
+        let text = err.message || String(err);
+        return { isError: true, content: [{ type: 'text', text }] };
       }
     });
   };
@@ -58,26 +59,30 @@ function createMcpServer(core) {
   reg('search_posts', 'Search posts already seen (local cache + harvested database) without scraping X. Case-insensitive keyword/phrase match, ranked by engagement velocity.',
     { query: z.string().describe('Keyword or phrase.'), group: z.string().optional(), days: z.number().int().min(1).max(90).optional().describe('Look back this many days (default 30).'), limit: limitArg(10) },
     (a) => core.searchPosts(a), { read: true });
-  reg('my_replies', 'Every reply already sent (local ledger + xgorithm reply jobs queued/sending/done), newest first: tweetUrl, tweetId, text, at. Read this before a batch of replies; reply/send_reply refuse a post that is already in it. reply_opportunities already hides these posts.',
+  reg('my_replies', 'Every reply already sent (local ledger + reply jobs queued/sending/done), newest first: tweetUrl, tweetId, text, at. Read this before a batch of replies; reply/send_reply refuse a post that is already in it. reply_opportunities already hides these posts.',
     { limit: z.number().int().min(1).max(1000).optional().describe('Max rows (default 50).'), tweetUrl: z.string().optional().describe('Only replies to this post.') },
     (a) => core.myReplies(a), { read: true });
   reg('cache_stats', 'Local scrape cache: on/off, TTL, stored posts, targets with their age, file size.', {}, () => core.cacheStats(), { read: true });
-  reg('communities', 'Communities xgorithm tracks (label, id, url, active) plus suggestions found by discover_communities.', {}, () => core.communities(), { read: true });
-  reg('sources', 'The source accounts xgorithm harvests (handles you take inspiration from). Use add_source / remove_source to change them.', {}, () => core.sources(), { read: true });
+  reg('communities', 'Communities x-mcp tracks (label, id, url, active) plus suggestions found by discover_communities.', {}, () => core.communities(), { read: true });
+  reg('sources', 'The source accounts x-mcp harvests (handles you take inspiration from). Use add_source / remove_source to change them.', {}, () => core.sources(), { read: true });
   reg('source_posts', 'Recent posts of one configured source account, newest first, read live from X through the extension (up to ~90s) with a local cache: text, url, metrics, postedAt. This is the place to find posts worth quoting; pass a url to quote. If the live scrape fails it returns harvested data with stale:true and a reason; fresh:false = harvested data only.',
     { handle: handleArg, limit: limitArg(10), fresh: freshArg, refresh: refreshArg }, (a) => core.sourcePosts(a), { read: true });
-  reg('settings', 'The xgorithm settings x-mcp may change (posts/replies per day, post window, modes, tones, harvest options), plus tracked and discovered communities. Secrets are never returned.', {}, () => core.settings(), { read: true });
+  reg('settings', 'Settings (posts/replies per day, post window, automation, tones, about/voice, harvest schedule), plus tracked and discovered communities. Secrets are never returned.', {}, () => core.settings(), { read: true });
   reg('queue', 'Posts and replies currently scheduled or being sent.', {}, () => core.queue(), { read: true });
   reg('calendar', 'Scheduled and sent posts grouped by local day between from and to (YYYY-MM-DD, max 120 days).',
     { from: z.string(), to: z.string() }, (a) => core.calendar(a), { read: true });
   reg('stats', 'Posting stats: sent posts per day, per project, engagement per sent post, best hours.',
     { days: z.number().int().min(1).max(90).optional().describe('Window in days (default 30).') }, (a) => core.stats(a), { read: true });
   reg('projects', 'Projects with brief, urls, launch status and post counts.', {}, () => core.projects(), { read: true });
-  reg('x_status', 'Which xgorithm account x-mcp posts as, its X handle, whether the Chrome extension is connected, automation on/off, today\'s sends vs caps and the queue. directExtension is the x-mcp extension that performs X actions for these tools. Call it to answer "who am I posting as / is it connected".', {}, () => core.xStatus(), { read: true });
+  reg('x_status', 'Your X handle, whether the Chrome extension is connected, automation on/off, today\'s sends vs caps, the queue and harvest state. Call it to answer "who am I posting as / is it connected".', {}, () => core.xStatus(), { read: true });
   reg('reload_extension', 'Reload the unpacked Xgorithm Chrome extension from disk so edits to extension/* take effect (no chrome://extensions click). Waits until it has reconnected (up to 20s) and errors if it did not.',
     {}, () => core.reloadExtension());
-  reg('x_login', 'Switch x-mcp to the dashboard account that owns this pairing code (Settings or the extension shows it, e.g. XG-ABC123). Verifies it, saves XGORITHM_PAIRING_CODE in x-mcp/.env and returns the new status. Takes effect immediately.',
-    { code: z.string().describe('Pairing code, e.g. XG-ABC123.') }, (a) => core.xLogin(a));
+  reg('my_following', 'The accounts you follow (or another handle follows), read live from X through the extension and cached for a day (refresh:true rescrapes). search filters by handle or name. Use it before follow/unfollow, or to find who to engage with.',
+    { handle: z.string().optional().describe('Whose following list; default you.'), search: z.string().optional(), max: z.number().int().min(1).max(5000).optional().describe('Max accounts to read (default 1000).'), refresh: refreshArg },
+    (a) => core.myFollowing(a), { read: true });
+  reg('my_communities', 'X communities you are a member of, read live from your profile and cached for a day. tracked says whether x-mcp tracks it for top_posts/harvests; track:true starts tracking the untracked ones.',
+    { refresh: refreshArg, track: z.boolean().optional().describe('Also track every joined community that is not tracked yet.') },
+    (a) => core.myCommunities(a));
   reg('harvest_status', 'Status of the community harvest (schedule, busy, extension connected).', {}, () => core.harvestStatus(), { read: true });
 
   // ----- actions that never publish -----
@@ -85,21 +90,21 @@ function createMcpServer(core) {
     { url: z.string().optional(), id: z.string().optional(), label: z.string().optional() }, (a) => core.addCommunity(a));
   reg('remove_community', 'Stop tracking a community (name or id). Without confirm:true it only previews what would be removed.',
     { community: z.string(), confirm: confirmArg }, (a) => core.removeCommunity(a));
-  reg('add_source', 'Add an X account (handle, with or without @) to the sources xgorithm harvests. Other sources are left untouched.',
+  reg('add_source', 'Add an X account (handle, with or without @) to the sources x-mcp harvests. Other sources are left untouched.',
     { handle: handleArg }, (a) => core.addSource(a));
   reg('remove_source', 'Stop harvesting a source account. Without confirm:true it only previews.',
     { handle: handleArg, confirm: confirmArg }, (a) => core.removeSource(a));
-  reg('update_settings', 'Change xgorithm settings (see settings for the allowed keys). Changes to publishing volume or timing (postsPerDay, repliesPerDay, enabled, postWindowStart/End) only preview old -> new until confirm:true; the other keys apply at once.',
+  reg('update_settings', 'Change settings (see settings for the allowed keys). Changes to publishing volume or timing (postsPerDay, repliesPerDay, enabled, postWindowStart/End) only preview old -> new until confirm:true; the other keys apply at once.',
     { patch: z.record(z.string(), z.unknown()).describe('Setting names and their new values, e.g. {"postTone":"plain, first person"}.'), confirm: confirmArg }, (a) => core.updateSettings(a));
   reg('discover_communities', 'Crawl X\'s suggested-communities page through the extension and list communities you could join. category picks a tab (Business, Technology, Science, Culture...); call it once per category, then add_community.',
     { category: z.string().max(40).optional().describe('Tab on X\'s Discover Communities page, e.g. "Business" or "Technology". Omit for the first tab.') }, (a) => core.discoverCommunities(a));
   reg('clear_cache', 'Clear the local scrape cache (all, or one target). Without confirm:true it only previews.',
     { target: z.string().optional(), confirm: confirmArg }, (a) => core.clearCache(a));
-  reg('harvest_communities', 'Start a community harvest now (needs the paired Chrome extension online).', {}, () => core.harvestCommunities());
+  reg('harvest_communities', 'Scrape every tracked community now into the local post store (background; see harvest_status). Needs the extension.', {}, () => core.harvestCommunities());
   reg('harvest_sources', 'Scrape the configured source accounts now (needs the extension online).', {}, () => core.harvestSources());
   reg('draft_reply', 'Create a reply draft for a candidate (id from reply_opportunities/top_posts). Does NOT send; use send_reply after reviewing.',
     { candidateId: z.string(), tone: z.string().optional().describe('Reply tone override, e.g. "friendly".') }, (a) => core.draftReply(a));
-  reg('create_drafts', 'Create post drafts in xgorithm (not queued, not published). Optionally attach images by path and tag a project. Write the text by writing_rules (kind post).',
+  reg('create_drafts', 'Create post drafts (not queued, not published). Optionally attach images by path and tag a project. Write the text by writing_rules (kind post).',
     { project: z.string().optional(), posts: z.array(z.object({ text: z.string(), imagePath: z.string().optional() })).min(1) }, (a) => core.createDrafts(a));
   reg('generate_batch', 'Generate build-in-public post drafts for a project with the Claude CLI. Returns drafts only: nothing is created or published. Refuses if the project brief is empty.',
     { project: z.string(), days: z.number().int().min(1).max(30), perDay: z.number().int().min(1).max(5).optional(), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('YYYY-MM-DD, default tomorrow.') },
@@ -113,7 +118,7 @@ function createMcpServer(core) {
   // ----- publishing: preview unless confirm:true -----
   reg('send_reply', 'Publish a drafted reply right now. Without confirm:true it only returns a preview (exact text and target tweet) and sends nothing.',
     { jobId: z.string(), confirm: confirmArg, longForm: longFormArg, allowRepeat: allowRepeatArg }, (a) => core.sendReply(a));
-  reg('schedule_posts', 'Queue posts for publishing (at an exact time, or xgorithm\'s best-hour slot when `at` is omitted). Without confirm:true it only returns a preview of texts and times and does nothing. Write the text by writing_rules (kind post).',
+  reg('schedule_posts', 'Queue posts for publishing (at an exact time, or the next free slot in your post window when `at` is omitted). Without confirm:true it only returns a preview of texts and times and does nothing. Write the text by writing_rules (kind post).',
     { posts: z.array(post).min(1).max(50), confirm: confirmArg, longForm: longFormArg }, (a) => core.schedulePosts(a));
   reg('post_all_queued', 'Send every queued item now, ahead of schedule, one by one. Without confirm:true it only lists what would be sent and returns `ids`; call again with confirm:true and those ids and previewToken.',
     { confirm: confirmArg, longForm: longFormArg, type: z.enum(['post', 'reply']).optional(), ids: z.array(z.string()).optional().describe('The ids returned by the preview; required with confirm:true. If the queue changed, a fresh preview is returned instead of sending.'), previewToken: z.string().optional().describe('The previewToken returned by the preview; required with confirm:true. Changes if any queued text changed.') }, (a) => core.postAllQueued(a));
@@ -131,6 +136,10 @@ function createMcpServer(core) {
     { tweetUrl: tweetUrlArg, text: z.string(), at: atArg.describe('Schedule for this time (ISO or local "YYYY-MM-DD HH:mm") instead of quoting now. Not combinable with draft.'), draft: z.boolean().optional().describe('true = create a suggestion only (a draft in the dashboard); nothing is queued or published and no confirm is needed.'), confirm: confirmArg }, (a) => core.quote(a));
   reg('post_thread', 'Post a thread (2 to 25 parts, each 280 characters or fewer) as you: now, in a community, or at a scheduled time. images attach to the first part. Without confirm:true it returns a preview listing every numbered part and does nothing. Write the text by writing_rules (kind post).',
     { parts: z.array(z.string()).min(2).max(25), images: imagesArg, community: communityArg, at: atArg, confirm: confirmArg }, (a) => core.postThread(a));
+  reg('repost', 'Repost (retweet) a post as you, or undo:true to remove your repost (through the extension). Without confirm:true it only returns a preview and does nothing.',
+    { tweetUrl: tweetUrlArg, undo: z.boolean().optional(), confirm: confirmArg }, (a) => core.repost(a));
+  reg('like', 'Like a post as you, or undo:true to unlike it (through the extension). Without confirm:true it only returns a preview and does nothing.',
+    { tweetUrl: tweetUrlArg, undo: z.boolean().optional(), confirm: confirmArg }, (a) => core.like(a));
   reg('follow', 'Follow an X account as you (through the extension). Without confirm:true it only returns a preview and does nothing. Reports following and changed.',
     { handle: handleArg, confirm: confirmArg }, (a) => core.follow(a));
   reg('unfollow', 'Unfollow an X account as you (through the extension). Without confirm:true it only returns a preview and does nothing. Reports following and changed.',
@@ -151,21 +160,22 @@ function createMcpServer(core) {
 
 async function main() {
   const { loadConfig } = require('./config');
-  const { XgorithmClient } = require('./client');
-  const { createStore } = require('./store');
   const { createCore } = require('./core');
   const { createExtensionBridge } = require('./bridge');
   const cfg = loadConfig();
+  const { createAccounts } = require('./accounts');
+  const accounts = createAccounts(cfg);
   let extension = null;
   try {
-    extension = await createExtensionBridge();
+    extension = await createExtensionBridge({ onAccount: accounts.setCurrent });
     console.error(`x-mcp extension bridge on ws://127.0.0.1:${extension.port}`);
   } catch (err) {
     console.error(`x-mcp extension bridge did not start: ${err.message}`);
   }
   const core = createCore({
-    client: new XgorithmClient(cfg),
-    store: createStore(cfg.dataDir),
+    client: require('./local').createBackend(cfg, { accounts, extension }),
+    store: accounts.store,
+    cache: accounts.cache,
     extension,
     env: cfg.env,
   });

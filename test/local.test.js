@@ -1,0 +1,226 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { LocalBackend, createDoc } = require('../src/local');
+const { createStore } = require('../src/store');
+const { createCore } = require('../src/core');
+const { createCache } = require('../src/cache');
+
+const NOW = new Date(2026, 9, 1, 10, 0); // 2026-10-01 10:00 local
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+
+// A fake extension: records every instruction and answers like the real one.
+function fakeExtension(answers = {}) {
+  const sent = [];
+  let n = 100;
+  return {
+    sent,
+    connected: async () => true,
+    async dispatch(instr) {
+      sent.push(instr);
+      if (answers[instr.type]) return answers[instr.type](instr);
+      if (['post', 'reply', 'quote'].includes(instr.type)) return { tweetUrl: `https://x.com/me/status/${n++}` };
+      if (instr.type === 'profile_stats') return { handle: 'me', followers: 3, following: 2 };
+      return {};
+    },
+  };
+}
+
+function setup(answers) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-local-'));
+  const clock = { now: NOW };
+  const extension = fakeExtension(answers);
+  const client = new LocalBackend({
+    doc: createDoc(path.join(dir, 'local.json')), extension, mediaDir: path.join(dir, 'media'), now: () => clock.now,
+    generate: async ({ user }) => ({ text: `Nice point about ${user.split('\n')[1]}` }),
+  });
+  const cache = createCache({ file: path.join(dir, 'cache.json'), ttlMinutes: 1440, now: () => clock.now });
+  const core = createCore({ client, store: createStore(path.join(dir, 'data')), cache, extension, now: () => clock.now, env: {} });
+  const img = path.join(dir, 'a.png');
+  fs.writeFileSync(img, PNG);
+  return { dir, clock, extension, client, core, img };
+}
+
+test('post: preview sends nothing; confirm sends through the extension and lands in the calendar', async () => {
+  const t = setup();
+  const pre = await t.core.post({ text: 'Shipped the calendar today', images: [t.img] });
+  assert.equal(pre.status, 'preview');
+  assert.equal(t.extension.sent.length, 0);
+  const r = await t.core.post({ text: 'Shipped the calendar today', images: [t.img], confirm: true });
+  assert.equal(r.status, 'sent');
+  assert.equal(r.url, 'https://x.com/me/status/100');
+  const [p] = t.extension.sent;
+  assert.equal(p.type, 'post');
+  assert.match(p.mediaUrls[0], /^data:image\/png;base64,/);
+  const cal = await t.core.calendar({ from: '2026-10-01', to: '2026-10-01' });
+  assert.equal(cal.total, 1);
+  assert.equal(cal.days[0].items[0].url, 'https://x.com/me/status/100');
+});
+
+test('one video, never mixed with images', async () => {
+  const t = setup();
+  const vid = path.join(t.dir, 'v.mp4');
+  fs.writeFileSync(vid, Buffer.alloc(10));
+  const r = await t.core.post({ text: 'Demo of the new flow', images: [vid] });
+  assert.deepEqual(r.images, [vid]);
+  await assert.rejects(t.core.post({ text: 'Demo', images: [vid, t.img] }), /one video/);
+});
+
+test('thread: first part posted, each next part replies to the previous one', async () => {
+  const t = setup();
+  await t.core.postThread({ parts: ['one thing I learned', 'two', 'three'], confirm: true });
+  assert.deepEqual(t.extension.sent.map((i) => [i.type, i.tweetUrl || null, i.text]), [
+    ['post', null, 'one thing I learned'],
+    ['reply', 'https://x.com/me/status/100', 'two'],
+    ['reply', 'https://x.com/me/status/101', 'three'],
+  ]);
+});
+
+test('schedule_posts without a time takes the next free slot in the window; the scheduler sends it when due', async () => {
+  const t = setup();
+  await t.client.putSettings({ postsPerDay: 2, postWindowStart: '09:00', postWindowEnd: '21:00' });
+  const r = await t.core.schedulePosts({ posts: [{ text: 'first' }, { text: 'second' }, { text: 'third' }], confirm: true });
+  const at = r.scheduled.map((s) => new Date(s.scheduledFor));
+  // 10:00 now: today 15:00 is the only slot left, then tomorrow 09:00 and 15:00
+  assert.deepEqual(at.map((d) => [d.getDate(), d.getHours()]), [[1, 15], [2, 9], [2, 15]]);
+  await t.client.tick();
+  assert.equal(t.extension.sent.length, 0, 'nothing is due yet');
+  t.clock.now = new Date(2026, 9, 1, 15, 1);
+  await t.client.tick();
+  assert.deepEqual(t.extension.sent.map((i) => i.text), ['first']);
+  assert.equal((await t.core.queue()).count, 2);
+  await t.client.putSettings({ enabled: false });
+  t.clock.now = new Date(2026, 9, 3, 0, 0);
+  await t.client.tick();
+  assert.equal(t.extension.sent.length, 1, 'automation off: queued posts wait');
+});
+
+test('queue: remove_from_queue makes a draft, reschedule moves a queued job, edit_draft edits it', async () => {
+  const t = setup();
+  const { scheduled: [s] } = await t.core.schedulePosts({ posts: [{ text: 'hello there', at: '2026-10-05 09:00' }], confirm: true });
+  const moved = await t.core.reschedule({ jobId: s.jobId, at: '2026-10-06 10:30' });
+  assert.equal(new Date(moved.scheduledFor).getDate(), 6);
+  await t.core.removeFromQueue({ jobId: s.jobId });
+  await t.core.editDraft({ jobId: s.jobId, text: 'hello again' });
+  assert.equal((await t.client.jobs()).items[0].text, 'hello again');
+  assert.equal((await t.core.queue()).count, 0);
+});
+
+test('community scrape: tracked ones by id, untracked ones by hashtag search; cached for a day', async () => {
+  const posted = new Date(NOW.getTime() - 2 * 3600e3).toISOString();
+  const t = setup({
+    scrape_feed: () => ({ candidates: [{ tweetUrl: 'https://x.com/a/status/1', author: '@a', text: 'shipping a thing', metrics: { likes: 5, replies: 1, reposts: 0, postedAt: posted } }] }),
+    scrape_search: () => ({ candidates: [{ tweetUrl: 'https://x.com/b/status/2', author: '@b', text: 'day 3 of building', metrics: { likes: 1, replies: 0, reposts: 0, postedAt: posted } }] }),
+  });
+  await t.core.addCommunity({ url: 'https://x.com/i/communities/1493446837214187523', label: 'Build in Public' });
+  const top = await t.core.topPosts({ group: 'buildinpublic' });
+  assert.equal(t.extension.sent[0].searchUrl, 'https://x.com/i/communities/1493446837214187523');
+  assert.equal(top.posts[0].url, 'https://x.com/a/status/1');
+  await t.core.topPosts({ group: 'buildinpublic' });
+  assert.equal(t.extension.sent.length, 1, 'second call within the TTL uses the cache');
+  const indie = await t.core.replyOpportunities({ group: 'indiehackers' });
+  assert.match(t.extension.sent[1].searchUrl, /search\?q=%23indiehackers/);
+  assert.equal(indie.opportunities[0].url, 'https://x.com/b/status/2');
+  // the harvested posts stay in the local store: draft a reply to one
+  const d = await t.core.draftReply({ candidateId: '2' });
+  assert.match(d.text, /day 3 of building/);
+  const sent = await t.core.sendReply({ jobId: d.jobId, confirm: true });
+  assert.equal(sent.status, 'sent');
+  assert.equal((await t.core.replyOpportunities({ group: 'indiehackers', fresh: false })).opportunities.length, 0, 'replied posts drop out');
+  await assert.rejects(t.core.reply({ tweetUrl: 'https://x.com/b/status/2', text: 'again', confirm: true }), /already replied/);
+});
+
+test('my_following is cached; refresh rescrapes; search filters', async () => {
+  const t = setup({ following_list: () => ({ following: [{ handle: '@levelsio', name: 'Pieter' }, { handle: '@marc', name: 'Marc Lou' }] }) });
+  const a = await t.core.myFollowing({});
+  assert.equal(a.count, 2);
+  assert.equal(t.extension.sent.filter((i) => i.type === 'following_list')[0].handle, 'me');
+  const b = await t.core.myFollowing({ search: 'lou' });
+  assert.equal(b.source, 'cache');
+  assert.deepEqual(b.following.map((f) => f.handle), ['@marc']);
+  t.clock.now = new Date(NOW.getTime() + 25 * 3600e3);
+  assert.equal((await t.core.myFollowing({})).source, 'live', 'older than a day: rescraped');
+});
+
+test('my_communities lists joined ones and track:true tracks the new ones', async () => {
+  const t = setup({ discover_communities: () => ({ communities: [{ id: '111', label: 'Build in Public', url: 'https://x.com/i/communities/111' }] }) });
+  const r = await t.core.myCommunities({ track: true });
+  assert.deepEqual(r.nowTracking, ['Build in Public']);
+  assert.equal((await t.core.communities()).communities[0].id, '111');
+  assert.match(t.extension.sent.at(-1).searchUrl, /x\.com\/me\/communities$/);
+});
+
+test('repost and like: preview, then the toggle goes to the extension', async () => {
+  const t = setup({ repost: (i) => ({ reposted: i.on, changed: true }), like: (i) => ({ liked: i.on, changed: true }) });
+  const url = 'https://x.com/a/status/1';
+  assert.equal((await t.core.repost({ tweetUrl: url })).status, 'preview');
+  assert.equal(t.extension.sent.length, 0);
+  assert.equal((await t.core.repost({ tweetUrl: url, confirm: true })).reposted, true);
+  assert.equal((await t.core.like({ tweetUrl: url, undo: true, confirm: true })).liked, false);
+  await assert.rejects(t.core.like({ tweetUrl: 'not a url', confirm: true }), /status URL/);
+});
+
+test('x_status reports the local backend', async () => {
+  const t = setup();
+  await t.core.followers();
+  const s = await t.core.xStatus();
+  assert.equal(s.xHandle, '@me');
+  assert.equal(s.directExtension, 'connected');
+  assert.match(s.backend, /local/);
+});
+
+test('a click that X did not confirm marks the job unconfirmed and blocks a blind resend', async () => {
+  const t = setup({ post: () => { throw Object.assign(new Error('composer still open 20s after clicking; not confirmed'), { result: { attemptedClick: true } }); } });
+  await assert.rejects(t.core.post({ text: 'Shipped it', confirm: true }), /unconfirmed/);
+  const [job] = (await t.client.jobs()).items;
+  assert.equal(job.status, 'unconfirmed');
+  await assert.rejects(t.core.sendNow({ jobId: job.id, confirm: true }), /unconfirmed/);
+  // a failure the extension reports as before any click is a plain error and may be retried
+  const t2 = setup({ post: () => { throw Object.assign(new Error('New X composer did not open'), { result: { attemptedClick: false } }); } });
+  await assert.rejects(t2.core.post({ text: 'Shipped it', confirm: true }), /did not open/);
+  assert.equal((await t2.client.jobs()).items[0].status, 'error');
+  // no word on the click (bridge timeout): unconfirmed, and the post counts as replied-to
+  const t3 = setup({ reply: () => { throw new Error('extension timed out on reply'); } });
+  await assert.rejects(t3.core.reply({ tweetUrl: 'https://x.com/a/status/1', text: 'Nice one', confirm: true }), /unconfirmed/);
+  await assert.rejects(t3.core.reply({ tweetUrl: 'https://x.com/a/status/1', text: 'Nice one', confirm: true }), /already replied/);
+  // success without a url that cannot be found on the profile is unconfirmed too
+  const t4 = setup({ post: () => ({}), scrape_feed: () => ({ candidates: [] }) });
+  await assert.rejects(t4.core.post({ text: 'Shipped it', confirm: true }), /unconfirmed/);
+});
+
+test('thread: when X shows no link, each part is found on your replies tab before the next one', async () => {
+  const snow = (ms) => String(BigInt(ms - 1288834974657) << 22n); // a status id posted at ms
+  let n = NOW.getTime();
+  const posted = [];
+  const t = setup({
+    post: (i) => { posted.push({ id: snow(n += 1000), text: i.text }); return {}; },
+    reply: (i) => { posted.push({ id: snow(n += 1000), text: i.text, to: i.tweetUrl }); return {}; },
+    // an older post with the same text must not be picked
+    scrape_feed: (i) => ({ candidates: [...posted.slice().reverse(), { id: snow(NOW.getTime() - 86400e3), text: 'first part here' }].map((p) => ({ tweetUrl: `https://x.com/me/status/${p.id}`, text: p.text })), url: i.searchUrl }),
+  });
+  const r = await t.core.postThread({ parts: ['first part here', 'second part', 'third part'], confirm: true });
+  const url = (k) => `https://x.com/me/status/${posted[k].id}`;
+  assert.equal(r.url, url(0));
+  assert.deepEqual(posted.map((p) => p.to || null), [null, url(0), url(1)]);
+  assert.ok(t.extension.sent.some((i) => i.searchUrl === 'https://x.com/me'));
+});
+
+test('scheduler: one post per tick, and posts more than 6h late are flagged missed instead of sent', async () => {
+  const t = setup();
+  await t.core.schedulePosts({ posts: [{ text: 'morning one', at: '2026-10-01 11:00' }, { text: 'noon one', at: '2026-10-01 12:00' }, { text: 'evening one', at: '2026-10-01 20:00' }], confirm: true });
+  t.clock.now = new Date(2026, 9, 1, 17, 30); // x-mcp was off from 10:00 to 17:30
+  await t.client.tick();
+  await t.client.tick();
+  assert.deepEqual(t.extension.sent.map((i) => i.text), ['noon one'], '11:00 is 6.5h late (missed), 12:00 is sent, 20:00 is not due');
+  const q = await t.core.queue();
+  assert.match(q.items.find((j) => j.text === 'morning one').missed, /reschedule/);
+  // rescheduling clears the flag
+  const morning = q.items.find((j) => j.text === 'morning one');
+  await t.core.reschedule({ jobId: morning.id, at: '2026-10-01 18:00' });
+  t.clock.now = new Date(2026, 9, 1, 18, 1);
+  await t.client.tick();
+  assert.deepEqual(t.extension.sent.map((i) => i.text), ['noon one', 'morning one']);
+});

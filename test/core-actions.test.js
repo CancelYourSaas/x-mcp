@@ -242,3 +242,12 @@ test('reschedule moves a queued job to the given time; remove_from_queue unsched
   await assert.rejects(t.core.reschedule({ jobId: 'a', at: '2020-01-01 10:00' }), /in the past/);
   await t.close();
 });
+
+test('x_status still reports the extension when xgorithm is down', async () => {
+  const { createCore } = require('../src/core');
+  const client = { url: 'http://127.0.0.1:1', me: async () => { throw new Error('cannot reach xgorithm'); } };
+  const core = createCore({ client, store: {}, extension: { connected: async () => true } });
+  assert.deepEqual(await core.xStatus(), { directExtension: 'connected', xgorithm: 'not running (optional, only the dashboard tools need it): cannot reach xgorithm', server: 'http://127.0.0.1:1' });
+  const off = createCore({ client, store: {}, extension: { connected: async () => false } });
+  assert.match((await off.xStatus()).directExtension, /Load unpacked, paste the folder path .*extension/);
+});
