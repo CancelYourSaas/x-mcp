@@ -73,6 +73,7 @@ Media: up to 4 png/jpg/gif/webp images (5 MB each) or one mp4/mov/webm video (15
 - **Content guard.** Texts that look like a test are refused, and 280 characters is the limit unless `longForm: true`. One bad text blocks the whole batch.
 - **No double posts.** The extension checks that the composer holds exactly the requested text before clicking Post. If a click went out but X did not confirm it, the job is marked `unconfirmed` and is not resent automatically: check your profile, then `remove_from_queue` it (it becomes a draft) to send it again on purpose.
 - **Reply ledger.** A second reply to the same post is refused unless `allowRepeat: true`; `my_replies` lists them.
+- **Only this extension may drive the bridge.** The manifest's public `key` pins the extension id (`plcgcjiafdgfmbeggmjfhdcanjbkpbbd`), and the bridge on port 3961 accepts only that origin plus local processes. Web pages and other browser extensions are refused (the browser stamps their Origin; they cannot fake it). If an older copy without the key is loaded, `x_status` names its id: remove it in chrome://extensions and Load unpacked again.
 - The web server binds 127.0.0.1 only and rejects cross-origin writes. Drafting runs the Claude CLI with no tools, settings or MCP.
 
 ## Data

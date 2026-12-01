@@ -3,6 +3,7 @@
   "name": "x-mcp",
   "version": "0.1.0",
   "description": "Performs X actions requested by the local x-mcp server",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoM+V1tHI39EMebD1vGsBv5PyamuwJhNXGhNkpbJ2K+jd21LhbG40ptlmoCNX2CWWMNhL0olHKHfjFyXehUVgOPlXcATwmVoUwyn+zdhXVXF4Z3N3uAEbMGYn9cxSJMIR5SK3/r316zFxhxKf36li67jBaRLqYpr0BB6+VJhaPmNRnROn52DDGthwIU4sPSMYUHpYl3v89JrubcHK5zrDpfkIJ2rKRf5WHbjRxNGRHU0fEbJzeegF02w89RBIK2rGN3YpptwbsWFqoKGgEHjSFq9Nct2UtRQqnsv257MsNhBkVdZSQLqEG0WUlHZOUy+VpcqPzGCDBJrj4oPJF7zgCwIDAQAB",
   "permissions": [
     "storage",
     "cookies",

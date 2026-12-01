@@ -12,7 +12,7 @@ const { topPosts, replyOpportunities, searchPosts, gnorm, sameGroup, tweetKey, O
 const { createCache } = require('./cache');
 const { buildCalendar, buildStats } = require('./calendar');
 const { generateBatch } = require('./generate');
-const { notConnected } = require('./bridge');
+const { notConnected, rejectedHint } = require('./bridge');
 
 const CONFIRM = 'Nothing was sent. To proceed, call again with confirm:true.';
 const MAX_POSTS_PER_CALL = 50;
@@ -381,7 +381,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
 
   // ---------- account: which dashboard account x-mcp acts as ----------
   async function xStatus() {
-    const directExtension = (await direct()) ? 'connected' : notConnected({ help: false });
+    const directExtension = (await direct()) ? 'connected' : notConnected({ help: false }) + rejectedHint(await extension?.rejected?.());
     if (client.local) {
       const [me, cfg, q] = await Promise.all([client.me(), client.settings(), client.scheduled({ status: 'active' })]);
       return {

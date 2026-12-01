@@ -54,7 +54,7 @@ test('a second x-mcp on a taken port shares the running bridge instead of crashi
   first.close();
 });
 
-test('web pages (any Origin but the extension) cannot dispatch or connect', async () => {
+test('only x-mcp\'s own extension (pinned id) may connect; web pages and other extensions are refused', async () => {
   const { WebSocket } = require('ws');
   const bridge = await require('../src/bridge').createExtensionBridge({ port: 0 });
   const base = `http://127.0.0.1:${bridge.port}`;
@@ -68,7 +68,17 @@ test('web pages (any Origin but the extension) cannot dispatch or connect', asyn
   });
   assert.ok(closed);
   assert.equal(bridge.connected(), false);
-  const ok = new WebSocket(`ws://127.0.0.1:${bridge.port}`, { origin: 'chrome-extension://abc' });
+  // another extension: refused, and remembered so x_status can explain it
+  const other = new WebSocket(`ws://127.0.0.1:${bridge.port}`, { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' });
+  await new Promise((r) => { other.on('close', r); other.on('error', r); });
+  assert.equal(bridge.connected(), false);
+  assert.equal(bridge.rejected().origin, 'chrome-extension://abcdefghijklmnopabcdefghijklmnop');
+  assert.match(require('../src/bridge').rejectedHint(bridge.rejected()), /Load unpacked/);
+  await assert.rejects(bridge.dispatch({ type: 'post', text: 'hi' }), (err) => err.notSent && /only x-mcp's own extension/.test(err.message));
+  const { EXTENSION_ID, extensionIdFromKey } = require('../src/bridge');
+  assert.equal(EXTENSION_ID, extensionIdFromKey(require('../extension/manifest.json').key));
+  assert.match(EXTENSION_ID, /^[a-p]{32}$/);
+  const ok = new WebSocket(`ws://127.0.0.1:${bridge.port}`, { origin: `chrome-extension://${EXTENSION_ID}` });
   await new Promise((r) => ok.on('open', r));
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(bridge.connected(), true);

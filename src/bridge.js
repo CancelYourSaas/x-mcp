@@ -27,10 +27,27 @@ function notConnected({ help = true } = {}) {
   return `x-mcp extension is not connected. In Chrome go to chrome://extensions, ${steps}`;
 }
 
-// Web pages in your browser can reach 127.0.0.1 too; they always send an Origin. Only the extension
-// (chrome-extension://) and local processes (no Origin, e.g. a second x-mcp) may talk to the bridge.
+// The extension's id, fixed by the public "key" in its manifest: Chrome's id is the first 32 hex digits of
+// sha256(key), written with the letters a-p.
+function extensionIdFromKey(key) {
+  const hex = require('crypto').createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32);
+  return [...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
+}
+const EXTENSION_ID = extensionIdFromKey(JSON.parse(require('fs').readFileSync(require('path').join(EXT_DIR, 'manifest.json'), 'utf8')).key);
+const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}`;
+
+// Web pages and other extensions in your browser can reach 127.0.0.1 too, and the browser stamps their
+// Origin; they cannot forge it. Only this extension and local processes (no Origin, e.g. a second x-mcp)
+// may talk to the bridge.
 function trustedOrigin(origin) {
-  return !origin || /^chrome-extension:\/\//.test(origin);
+  return !origin || origin === EXTENSION_ORIGIN;
+}
+
+// Said when an extension with another id knocked: an x-mcp copy loaded before the id was pinned.
+function rejectedHint(r) {
+  if (!r) return '';
+  const id = String(r.origin).replace('chrome-extension://', '');
+  return ` An extension with id ${id} tried to connect, but only x-mcp's own extension (id ${EXTENSION_ID}) is allowed. If that is an older x-mcp copy: in chrome://extensions remove it, then Load unpacked ${EXT_PATH} again.`;
 }
 
 function isLocal(addr) {
@@ -48,6 +65,10 @@ function remoteBridge(port) {
       const data = await res.json();
       return !!data.connected;
     },
+    rejected: async () => {
+      const res = await fetch(`${base}/health`).catch(() => null);
+      return res?.ok ? (await res.json()).rejected || null : null;
+    },
     dispatch: async (instruction, timeoutMs = 90000) => {
       const res = await fetch(`${base}/dispatch`, {
         method: 'POST',
@@ -56,7 +77,7 @@ function remoteBridge(port) {
         signal: AbortSignal.timeout(timeoutMs + 5000),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw Object.assign(new Error(data.error || `extension bridge HTTP ${res.status}`), { result: data.result || null });
+      if (!res.ok) throw Object.assign(new Error(data.error || `extension bridge HTTP ${res.status}`), { result: data.result || null, notSent: !!data.notSent });
       return data.result || {};
     },
     close() {},
@@ -66,6 +87,7 @@ function remoteBridge(port) {
 function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {} } = {}) {
   const sockets = new Set();
   const pending = new Map();
+  let rejected = null; // last extension origin turned away, so status can say why nothing connects
 
   function liveSocket() {
     return [...sockets].find((s) => s.readyState === WebSocket.OPEN) || null;
@@ -77,7 +99,7 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
 
   function dispatch(instruction, timeoutMs = 90000) {
     const socket = liveSocket();
-    if (!socket) return Promise.reject(new Error(notConnected()));
+    if (!socket) return Promise.reject(Object.assign(new Error(notConnected() + rejectedHint(rejected)), { notSent: true }));
     const id = instruction.id || `x-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     if (instruction.type === 'reload_extension') {
       socket.send(JSON.stringify({ ...instruction, id, type: 'reload_extension' }));
@@ -106,7 +128,7 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
     };
     if (!isLocal(remote)) return send(403, { error: 'local only' });
     if (!trustedOrigin(req.headers.origin)) return send(403, { error: 'origin not allowed' });
-    if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true, connected: connected() });
+    if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true, connected: connected(), rejected });
     if (req.method === 'POST' && req.url === '/dispatch') {
       let raw = '';
       req.on('data', (c) => { raw += c; });
@@ -116,7 +138,7 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
           const result = await dispatch(body.instruction || {}, body.timeoutMs);
           send(200, { ok: true, result });
         } catch (err) {
-          send(502, { error: err.message || String(err), result: err.result || null });
+          send(502, { error: err.message || String(err), result: err.result || null, notSent: !!err.notSent });
         }
       });
       return;
@@ -128,6 +150,8 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
   wss.on('error', () => {}); // ws re-emits the server's listen error; server.once('error') below handles it (EADDRINUSE: share the running bridge)
   wss.on('connection', (socket, req) => {
     if (!isLocal(req.socket.remoteAddress || '') || !trustedOrigin(req.headers.origin)) {
+      const origin = String(req.headers.origin || '');
+      if (origin.startsWith('chrome-extension://')) rejected = { origin, at: new Date().toISOString() };
       socket.close();
       return;
     }
@@ -152,7 +176,7 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
   });
 
   return new Promise((resolve, reject) => {
-    const bridge = { port, connected, dispatch, remote: false };
+    const bridge = { port, connected, dispatch, remote: false, rejected: () => rejected };
     bridge.close = () => {
       for (const wait of pending.values()) wait({ status: 'error', error: 'bridge closed' });
       pending.clear();
@@ -170,4 +194,4 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
   });
 }
 
-module.exports = { createExtensionBridge, DEFAULT_PORT, EXT_PATH, notConnected };
+module.exports = { createExtensionBridge, DEFAULT_PORT, EXT_PATH, EXTENSION_ID, extensionIdFromKey, notConnected, rejectedHint };
