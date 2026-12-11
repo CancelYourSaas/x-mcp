@@ -112,4 +112,4 @@ npm test
 
 ## License
 
-MIT
+[MIT](LICENSE). Free to use, change and share.

@@ -26,7 +26,7 @@ const handleArg = z.string().describe('X username, with or without @.');
 
 // rulesFile: the user's own rules (<data dir>/rules.md); the package's generic rules.md is the fallback.
 function createMcpServer(core, { rulesFile } = {}) {
-  const server = new McpServer({ name: 'x-mcp', version: '0.1.0' }, {
+  const server = new McpServer({ name: 'x-mcp', version: '0.1.1' }, {
     instructions: 'Before writing any reply or post text yourself (reply, quote, post, post_thread, schedule_posts, create_drafts, edit_draft), call writing_rules with the matching kind and follow it. draft_reply and generate_batch already apply these rules server-side.',
   });
 
