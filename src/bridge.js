@@ -194,4 +194,4 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
   });
 }
 
-module.exports = { createExtensionBridge, DEFAULT_PORT, EXT_PATH, EXTENSION_ID, extensionIdFromKey, notConnected, rejectedHint };
+module.exports = { createExtensionBridge, DEFAULT_PORT, EXT_DIR, EXT_PATH, EXTENSION_ID, extensionIdFromKey, notConnected, rejectedHint };

@@ -2,7 +2,7 @@
 
 const HOUR = 3600e3;
 const OWN_SOURCES = new Set(['voice', 'perf']); // the owner's own scraped posts
-// Candidate status 'queued' in xgorithm means "a reply DRAFT exists", not "replied", so it stays open;
+// Candidate status 'queued' in the dashboard backend means "a reply DRAFT exists", not "replied", so it stays open;
 // whether a reply is really in flight or sent is decided from the reply jobs.
 const CLOSED = new Set(['ignored', 'replied', 'done', 'sent']);
 
@@ -74,7 +74,7 @@ function replyOpportunities(candidates, { topic, group, limit = 10, ownerHandle,
     const age = ageHours(c.metrics, now);
     return age !== null && age <= maxAgeHours;
   });
-  // 'suggested' = kept by xgorithm's AI filter: best first, then velocity
+  // 'suggested' = kept by the dashboard's AI filter: best first, then velocity
   pool.sort((a, b) => (b.status === 'suggested') - (a.status === 'suggested') || velocity(b.metrics, now) - velocity(a.metrics, now));
   return pool.slice(0, limit).map((c, i) => {
     const d = drafts.get(tweetKey(c.tweetUrl));

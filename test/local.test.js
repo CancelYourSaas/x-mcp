@@ -115,9 +115,9 @@ test('community scrape: tracked ones by id, untracked ones by hashtag search; ca
     scrape_feed: () => ({ candidates: [{ tweetUrl: 'https://x.com/a/status/1', author: '@a', text: 'shipping a thing', metrics: { likes: 5, replies: 1, reposts: 0, postedAt: posted } }] }),
     scrape_search: () => ({ candidates: [{ tweetUrl: 'https://x.com/b/status/2', author: '@b', text: 'day 3 of building', metrics: { likes: 1, replies: 0, reposts: 0, postedAt: posted } }] }),
   });
-  await t.core.addCommunity({ url: 'https://x.com/i/communities/1493446837214187523', label: 'Build in Public' });
+  await t.core.addCommunity({ url: 'https://x.com/i/communities/4444444444444444444', label: 'Build in Public' });
   const top = await t.core.topPosts({ group: 'buildinpublic' });
-  assert.equal(t.extension.sent[0].searchUrl, 'https://x.com/i/communities/1493446837214187523');
+  assert.equal(t.extension.sent[0].searchUrl, 'https://x.com/i/communities/4444444444444444444');
   assert.equal(top.posts[0].url, 'https://x.com/a/status/1');
   await t.core.topPosts({ group: 'buildinpublic' });
   assert.equal(t.extension.sent.length, 1, 'second call within the TTL uses the cache');
@@ -134,13 +134,13 @@ test('community scrape: tracked ones by id, untracked ones by hashtag search; ca
 });
 
 test('my_following is cached; refresh rescrapes; search filters', async () => {
-  const t = setup({ following_list: () => ({ following: [{ handle: '@levelsio', name: 'Pieter' }, { handle: '@marc', name: 'Marc Lou' }] }) });
+  const t = setup({ following_list: () => ({ following: [{ handle: '@bob_builds', name: 'Bob' }, { handle: '@carol', name: 'Carol' }] }) });
   const a = await t.core.myFollowing({});
   assert.equal(a.count, 2);
   assert.equal(t.extension.sent.filter((i) => i.type === 'following_list')[0].handle, 'me');
-  const b = await t.core.myFollowing({ search: 'lou' });
+  const b = await t.core.myFollowing({ search: 'carol' });
   assert.equal(b.source, 'cache');
-  assert.deepEqual(b.following.map((f) => f.handle), ['@marc']);
+  assert.deepEqual(b.following.map((f) => f.handle), ['@carol']);
   t.clock.now = new Date(NOW.getTime() + 25 * 3600e3);
   assert.equal((await t.core.myFollowing({})).source, 'live', 'older than a day: rescraped');
 });

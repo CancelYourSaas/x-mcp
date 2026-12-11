@@ -24,7 +24,8 @@ const tweetUrlArg = z.string().describe('https://x.com/<user>/status/<id> of the
 const allowRepeatArg = z.boolean().optional().describe('Allow a second reply to a post already replied to (blocked by default).');
 const handleArg = z.string().describe('X username, with or without @.');
 
-function createMcpServer(core) {
+// rulesFile: the user's own rules (<data dir>/rules.md); the package's generic rules.md is the fallback.
+function createMcpServer(core, { rulesFile } = {}) {
   const server = new McpServer({ name: 'x-mcp', version: '0.1.0' }, {
     instructions: 'Before writing any reply or post text yourself (reply, quote, post, post_thread, schedule_posts, create_drafts, edit_draft), call writing_rules with the matching kind and follow it. draft_reply and generate_batch already apply these rules server-side.',
   });
@@ -35,7 +36,10 @@ function createMcpServer(core) {
         let out = await fn(args || {});
         // rules.md is read on every call so edits apply at once; shown wherever an action is about to happen.
         if (out && typeof out === 'object' && (name === 'writing_rules' || out.status === 'preview')) {
-          try { out = { ...out, customRules: require('fs').readFileSync(require('path').join(__dirname, '..', 'rules.md'), 'utf8').trim() }; } catch { /* no rules.md */ }
+          const fs = require('fs');
+          for (const file of [rulesFile, require('path').join(__dirname, '..', 'rules.md')].filter(Boolean)) {
+            try { out = { ...out, customRules: fs.readFileSync(file, 'utf8').trim() }; break; } catch { /* try the next file */ }
+          }
         }
         return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] };
       } catch (err) {
@@ -75,7 +79,7 @@ function createMcpServer(core) {
     { days: z.number().int().min(1).max(90).optional().describe('Window in days (default 30).') }, (a) => core.stats(a), { read: true });
   reg('projects', 'Projects with brief, urls, launch status and post counts.', {}, () => core.projects(), { read: true });
   reg('x_status', 'Your X handle, whether the Chrome extension is connected, automation on/off, today\'s sends vs caps, the queue and harvest state. Call it to answer "who am I posting as / is it connected".', {}, () => core.xStatus(), { read: true });
-  reg('reload_extension', 'Reload the unpacked Xgorithm Chrome extension from disk so edits to extension/* take effect (no chrome://extensions click). Waits until it has reconnected (up to 20s) and errors if it did not.',
+  reg('reload_extension', 'Reload the unpacked Dashboard Chrome extension from disk so edits to extension/* take effect (no chrome://extensions click). Waits until it has reconnected (up to 20s) and errors if it did not.',
     {}, () => core.reloadExtension());
   reg('my_following', 'The accounts you follow (or another handle follows), read live from X through the extension and cached for a day (refresh:true rescrapes). search filters by handle or name. Use it before follow/unfollow, or to find who to engage with.',
     { handle: z.string().optional().describe('Whose following list; default you.'), search: z.string().optional(), max: z.number().int().min(1).max(5000).optional().describe('Max accounts to read (default 1000).'), refresh: refreshArg },
@@ -159,6 +163,18 @@ function createMcpServer(core) {
 }
 
 async function main() {
+  const [cmd] = process.argv.slice(2);
+  if (cmd === 'extension-path') {
+    const { EXT_PATH, EXT_DIR } = require('./bridge');
+    console.log(EXT_PATH);
+    if (EXT_PATH !== EXT_DIR) console.log(`(same folder inside WSL: ${EXT_DIR})`);
+    return;
+  }
+  if (cmd === 'web') return require('./web').main();
+  if (cmd) {
+    console.error(`unknown command ${JSON.stringify(cmd)}. Usage: x-mcp [extension-path | web]   (no argument = MCP server over stdio)`);
+    process.exit(1);
+  }
   const { loadConfig } = require('./config');
   const { createCore } = require('./core');
   const { createExtensionBridge } = require('./bridge');
@@ -179,7 +195,7 @@ async function main() {
     extension,
     env: cfg.env,
   });
-  await createMcpServer(core).connect(new StdioServerTransport());
+  await createMcpServer(core, { rulesFile: require('path').join(cfg.dataDir, 'rules.md') }).connect(new StdioServerTransport());
   console.error('x-mcp ready (stdio)');
 }
 

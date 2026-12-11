@@ -10,7 +10,7 @@ const SEED = {
   postsPerDay: 5, repliesPerDay: 10, postModes: ['insight'], postWindowStart: '08:00', postWindowEnd: '22:00', enabled: false,
   replyStyleTone: 'friendly', harvestEnabled: true,
   imageApiKey: 'sk-secret', imageApiUrl: 'https://img.example/v1', someToken: 'tok', password: 'pw',
-  communities: [{ id: '1493446837214187523', label: 'Build in public', url: 'https://x.com/i/communities/1493446837214187523' }],
+  communities: [{ id: '4444444444444444444', label: 'Build in public', url: 'https://x.com/i/communities/4444444444444444444' }],
 };
 const puts = (t) => t.fake.requests.filter((r) => r.method === 'PUT');
 

@@ -1,27 +1,8 @@
 'use strict';
 
-// Local state that xgorithm does not have: project briefs and which job belongs to which project.
+// Local state that the optional dashboard backend does not have: project briefs and which job belongs to which project.
 const fs = require('fs');
 const path = require('path');
-
-// Briefs come from each project's own README; nothing here claims users, revenue or a launch.
-const SEED = [
-  {
-    name: 'leadreplies',
-    brief: 'Reddit lead generation: scrapes Reddit posts by keyword, scores leads with AI, and drafts outreach replies. Has a dashboard for managing businesses and keywords.',
-    url: '', waitlistUrl: '', launchStatus: 'pre-launch',
-  },
-  {
-    name: 'PassiveRanker',
-    brief: 'AI-powered SEO automation: discover keywords, generate long-form articles, schedule publishing, and push to WordPress and other integrations.',
-    url: '', waitlistUrl: '', launchStatus: 'pre-launch',
-  },
-  {
-    name: 'x-mcp',
-    brief: 'Open-source power-user layer for the xgorithm X growth tool: an MCP server and a local web page to find top posts and reply opportunities, generate and schedule posts, and review a calendar. Nothing publishes without explicit confirmation.',
-    url: '', waitlistUrl: '', launchStatus: 'pre-launch',
-  },
-];
 
 function createStore(dir) {
   const file = path.join(dir, 'store.json');
@@ -44,7 +25,7 @@ function createStore(dir) {
       data.replies ||= [];
       data.followerLog ||= [];
     } else {
-      data = { projects: SEED.map((p) => ({ ...p })), jobProjects: {}, replies: [], followerLog: [] };
+      data = { projects: [], jobProjects: {}, replies: [], followerLog: [] };
     }
     seen = stamp();
     return data;
@@ -97,4 +78,4 @@ function createStore(dir) {
   };
 }
 
-module.exports = { createStore, SEED };
+module.exports = { createStore };

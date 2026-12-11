@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { buildCalendar, buildStats } = require('../src/calendar');
 
 const at = (d, h = 12) => new Date(2026, 9, d, h, 0).toISOString(); // Oct d, local
-const projects = { j1: 'leadreplies', j2: 'leadreplies', j3: 'x-mcp' };
+const projects = { j1: 'acme', j2: 'acme', j3: 'x-mcp' };
 const projectOf = (id) => projects[id] || null;
 const jobs = [
   { id: 'j1', type: 'post', status: 'queued', text: 'one', scheduledFor: at(5) },
@@ -24,7 +24,7 @@ test('calendar groups scheduled and sent posts by local day, including empty day
   assert.equal(byDay['2026-10-03'][0].kind, 'sent');
   assert.equal(byDay['2026-10-03'][0].url, 'https://x.com/o/status/9');
   assert.equal(byDay['2026-10-05'][0].kind, 'scheduled');
-  assert.equal(byDay['2026-10-05'][0].project, 'leadreplies');
+  assert.equal(byDay['2026-10-05'][0].project, 'acme');
   assert.equal(byDay['2026-10-02'][0].status, 'sending');
   assert.equal(byDay['2026-10-04'].length, 0);
   assert.equal(cal.total, 4);
@@ -52,7 +52,7 @@ test('stats: per day counts, per project, engagement, best hours', () => {
   assert.equal(s.days.at(-1).date, '2026-10-05');
   assert.equal(s.days.at(-1).count, 2);
   assert.equal(s.days.find((d) => d.date === '2026-10-04').count, 1);
-  assert.deepEqual(s.perProject, { leadreplies: 2, 'x-mcp': 1 });
+  assert.deepEqual(s.perProject, { acme: 2, 'x-mcp': 1 });
   assert.equal(s.engagement.length, 3, 'only sent posts with metrics, in window');
   assert.equal(s.engagement[0].likes, 9, 'oldest first');
   assert.equal(s.engagement[1].score, 4 + 2 * 1 + 0, 'likes + 2*replies + 3*reposts');

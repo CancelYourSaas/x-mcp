@@ -59,10 +59,10 @@ test('calendar groups jobs by day and tags projects', async () => {
     { id: 'a', type: 'post', status: 'queued', text: 'q', scheduledFor: at(5) },
     { id: 'b', type: 'post', status: 'done', text: 'sent', updatedAt: at(1), metrics: { likes: 2, postedAt: at(1) } },
   ] });
-  t.store.tagJob('a', 'leadreplies');
+  t.store.tagJob('a', 'acme');
   const r = await t.core.calendar({ from: '2026-10-01', to: '2026-10-07' });
   assert.equal(r.total, 2);
-  assert.equal(r.days.find((d) => d.date === '2026-10-05').items[0].project, 'leadreplies');
+  assert.equal(r.days.find((d) => d.date === '2026-10-05').items[0].project, 'acme');
   await t.close();
 });
 
@@ -88,7 +88,7 @@ test('projects lists the store with post counts', async () => {
   await t.close();
 });
 
-test('harvest_status passes xgorithm status through', async () => {
+test('harvest_status passes dashboard status through', async () => {
   const t = await setup();
   assert.equal((await t.core.harvestStatus()).extensionConnected, true);
   await t.close();

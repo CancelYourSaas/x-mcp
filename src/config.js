@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -17,13 +18,17 @@ function parseEnvFile(text) {
   return out;
 }
 
-function loadConfig({ root = ROOT, env = process.env } = {}) {
-  let fileEnv = {};
-  try { fileEnv = parseEnvFile(fs.readFileSync(path.join(root, '.env'), 'utf8')); } catch { /* no .env */ }
+const readEnvFile = (file) => { try { return parseEnvFile(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
+
+// State lives outside the package (it may run from an npx cache): X_MCP_DATA_DIR, else ~/.x-mcp.
+// Settings come from the environment, then a .env next to the package (dev checkout), then <data dir>/.env.
+function loadConfig({ root = ROOT, env = process.env, home = os.homedir() } = {}) {
+  const rootEnv = readEnvFile(path.join(root, '.env'));
+  const dataDir = path.resolve(env.X_MCP_DATA_DIR ?? rootEnv.X_MCP_DATA_DIR ?? path.join(home, '.x-mcp'));
+  const fileEnv = { ...readEnvFile(path.join(dataDir, '.env')), ...rootEnv };
   const get = (k, d = '') => env[k] ?? fileEnv[k] ?? d;
   const port = Number(get('X_MCP_PORT', '3960'));
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`X_MCP_PORT must be a port number, got ${JSON.stringify(get('X_MCP_PORT'))}`);
-  if (port >= 3920 && port <= 3951) throw new Error('X_MCP_PORT must not be in 3920-3951 (reserved for xgorithm and its test servers)');
   const num = (k, d) => {
     const raw = get(k, String(d));
     const n = Number(raw);
@@ -32,21 +37,20 @@ function loadConfig({ root = ROOT, env = process.env } = {}) {
   };
   const cacheMode = String(get('X_MCP_CACHE', 'on')).toLowerCase();
   if (!['on', 'off'].includes(cacheMode)) throw new Error(`X_MCP_CACHE must be on or off, got ${JSON.stringify(get('X_MCP_CACHE'))}`);
-  const dataDir = path.resolve(root, get('X_MCP_DATA_DIR', 'data'));
   return {
     cache: {
       enabled: cacheMode === 'on',
       ttlMinutes: num('X_MCP_CACHE_TTL_MINUTES', 1440), // scrapes are reused for a day; refresh:true rescrapes
       maxPosts: num('X_MCP_CACHE_MAX_POSTS', 5000),
       maxAgeDays: num('X_MCP_CACHE_MAX_AGE_DAYS', 30),
-      file: path.resolve(root, get('X_MCP_CACHE_FILE', path.join(path.relative(root, dataDir) || '.', 'cache.json'))),
+      file: path.resolve(dataDir, get('X_MCP_CACHE_FILE', 'cache.json')),
     },
-    // local (default): x-mcp keeps its own data; xgorithm: the old dashboard server at XGORITHM_URL
+    // local (default): x-mcp keeps its own data; dashboard: the old dashboard server at X_MCP_DASHBOARD_URL
     backend: String(get('X_MCP_BACKEND', 'local')).toLowerCase(),
-    url: get('XGORITHM_URL', 'http://127.0.0.1:3920'),
-    email: get('XGORITHM_EMAIL'),
-    password: get('XGORITHM_PASSWORD'),
-    pairingCode: get('XGORITHM_PAIRING_CODE'),
+    url: get('X_MCP_DASHBOARD_URL', 'http://127.0.0.1:3920'),
+    email: get('X_MCP_DASHBOARD_EMAIL'),
+    password: get('X_MCP_DASHBOARD_PASSWORD'),
+    pairingCode: get('X_MCP_DASHBOARD_PAIRING_CODE'),
     port,
     dataDir,
     // generation settings are read from this merged view so .env can set X_MCP_MODEL etc.

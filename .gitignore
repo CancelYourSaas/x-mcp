@@ -1,4 +1,29 @@
-node_modules/
+# Per-account state, scraped posts, drafts, queue: never commit or publish any of it
 data/
+/data
+accounts/
+**/accounts/
+current-account
+store.json
+local.json
+cache.json
+*.local
+*.local.*
+.x-mcp/
+
+# Secrets, sessions, cookies
 .env
+.env.*
+!.env.example
+*.cookies
+*cookies*.json
+*cookies*.txt
+cookies.txt
+*session*.json
+*.pem
+
+# Logs and tooling state
+*.log
 .omc/
+node_modules/
+*.tgz

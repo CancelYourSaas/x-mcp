@@ -9,23 +9,23 @@ const INSTRUCTION_TIMEOUT_MS = 75_000;
 const RECONNECT_BASE_MS = 1500;
 const RECONNECT_MAX_MS = 30000;
 const HEARTBEAT_INTERVAL_MS = 20000;
-const KEEP_ALIVE_ALARM = 'xgorithm-keep-alive';
+const KEEP_ALIVE_ALARM = 'xmcp-keep-alive';
 const LIMITS = {
   maxPostsPerDay: 500,
   maxRepliesPerDay: 500,
 };
 
 const STORAGE_KEYS = {
-  enabled: 'xgorithm_enabled',
-  wsUrl: 'xgorithm_ws_url',
-  pairingCode: 'xgorithm_pairing_code',
-  actionLog: 'xgorithm_action_log',
-  dailyCounts: 'xgorithm_daily_counts',
-  composeUrl: 'xgorithm_compose_url',
+  enabled: 'xmcp_enabled',
+  wsUrl: 'xmcp_ws_url',
+  pairingCode: 'xmcp_pairing_code',
+  actionLog: 'xmcp_action_log',
+  dailyCounts: 'xmcp_daily_counts',
+  composeUrl: 'xmcp_compose_url',
 };
 // chrome.storage.session survives service-worker sleep but not a browser restart:
 // exactly the lifetime of a worker window we may still have to reap.
-const SESSION_WORKER_KEY = 'xgorithm_active_worker';
+const SESSION_WORKER_KEY = 'xmcp_active_worker';
 const DAILY_COUNT_DAYS = 7;
 
 let ws = null;
@@ -43,7 +43,7 @@ let logFlushTimer = null;
 function vlog(msg, data) {
   const row = { msg: String(msg || ''), data, t: Date.now() };
   try {
-    console.log('[xgorithm]', msg, data !== undefined ? data : '');
+    console.log('[xmcp]', msg, data !== undefined ? data : '');
   } catch {
     /* ignore */
   }
@@ -253,7 +253,7 @@ async function findXTab() {
 
 async function ensureContentScript(tabId, { force = false } = {}) {
   // Localhost fixtures are not in manifest content_scripts matches, so we inject.
-  // Force-reinject refreshes __xgorithmExecuteInstruction (content.js is an IIFE).
+  // Force-reinject refreshes __xmcpExecuteInstruction (content.js is an IIFE).
   // Prefer ping when possible so we do not spam inject on every compose.
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'ping' });
@@ -742,7 +742,7 @@ async function tryComposeViaDebugger(tabId, instruction, { isCurrent = () => tru
         const type = mf.type || 'image/jpeg';
         const blob = new Blob([bytes], { type });
         const ext = type.includes('video') ? 'mp4' : 'jpg';
-        dt.items.add(new File([blob], 'xgorithm-' + count + '.' + ext, { type }));
+        dt.items.add(new File([blob], 'xmcp-' + count + '.' + ext, { type }));
         count += 1;
       } catch {
         /* skip */
@@ -1318,7 +1318,7 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
                 const type = mf.type || 'image/jpeg';
                 const blob = new Blob([bytes], { type });
                 const ext = type.includes('video') ? 'mp4' : 'jpg';
-                dt.items.add(new File([blob], `xgorithm-${count}.${ext}`, { type }));
+                dt.items.add(new File([blob], `xmcp-${count}.${ext}`, { type }));
                 count += 1;
               } catch {
                 /* skip */
@@ -2046,7 +2046,7 @@ async function runAccountAction(instruction, generation) {
         }
 
         // Progress breadcrumb: window.name survives the navigation Save causes; read back below.
-        const stage = (s) => { window.name = `xg:${s}@${location.pathname}`; };
+        const stage = (s) => { window.name = `xmcp:${s}@${location.pathname}`; };
         stage('start');
         const dialog = await waitFor(() => document.querySelector('textarea[name="description"]')?.closest('[role="dialog"]'), 15000);
         stage('dialog');
@@ -2321,7 +2321,7 @@ async function connectWebSocket({ force = false } = {}) {
       // replacement socket dies, and its close would then skip the reconnect.
       const prev = ws;
       ws = null;
-      prev.xgIntentionalClose = true;
+      prev.xmcpIntentionalClose = true;
       try {
         prev.close();
       } catch {
@@ -2448,7 +2448,7 @@ async function connectWebSocket({ force = false } = {}) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
       if (ws && ws.readyState === WebSocket.CLOSED) ws = null;
-      const skipReconnect = !!socket.xgIntentionalClose;
+      const skipReconnect = !!socket.xmcpIntentionalClose;
       vlog('ws_close', {
         skipReconnect,
         generation,
@@ -2488,7 +2488,7 @@ function armKeepAlive() {
     if (!chrome?.alarms?.create) return;
     chrome.alarms.create(KEEP_ALIVE_ALARM, { periodInMinutes: 1 });
   } catch (err) {
-    console.warn('[xgorithm] keep-alive alarm unavailable', err);
+    console.warn('[xmcp] keep-alive alarm unavailable', err);
   }
 }
 
@@ -2633,7 +2633,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'xg-keepalive') return;
+  if (port.name !== 'xmcp-keepalive') return;
   keepalivePorts += 1;
   ensureConnected();
   port.onDisconnect.addListener(() => {
@@ -2668,5 +2668,5 @@ try {
   reapLeftoverWorker().catch(() => {});
   detachStaleDebuggers().catch(() => {});
 } catch (err) {
-  console.error('[xgorithm] service worker boot failed', err);
+  console.error('[xmcp] service worker boot failed', err);
 }

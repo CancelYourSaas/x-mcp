@@ -1,12 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startFake, EMAIL, PASSWORD } = require('./helpers/fake-xgorithm');
-const { XgorithmClient } = require('../src/client');
+const { startFake, EMAIL, PASSWORD } = require('./helpers/fake-dashboard');
+const { DashboardClient } = require('../src/client');
 
 async function setup(seed) {
   const fake = await startFake(seed);
-  const client = new XgorithmClient({ url: fake.url, email: EMAIL, password: PASSWORD });
+  const client = new DashboardClient({ url: fake.url, email: EMAIL, password: PASSWORD });
   return { fake, client };
 }
 
@@ -31,15 +31,15 @@ test('re-logs in once when the token expires', async () => {
 
 test('bad credentials give a clear error', async () => {
   const fake = await startFake();
-  const client = new XgorithmClient({ url: fake.url, email: EMAIL, password: 'nope' });
+  const client = new DashboardClient({ url: fake.url, email: EMAIL, password: 'nope' });
   await assert.rejects(client.stats(), /login failed/i);
   await fake.close();
 });
 
 test('missing credentials fail before any request', async () => {
   const fake = await startFake();
-  const client = new XgorithmClient({ url: fake.url, email: '', password: '' });
-  await assert.rejects(client.stats(), /XGORITHM_EMAIL/);
+  const client = new DashboardClient({ url: fake.url, email: '', password: '' });
+  await assert.rejects(client.stats(), /X_MCP_DASHBOARD_EMAIL/);
   assert.equal(fake.requests.length, 0);
   await fake.close();
 });
@@ -51,8 +51,8 @@ test('HTTP errors carry status and server message', async () => {
 });
 
 test('unreachable server explains itself', async () => {
-  const client = new XgorithmClient({ url: 'http://127.0.0.1:1', email: EMAIL, password: PASSWORD });
-  await assert.rejects(client.stats(), /cannot reach xgorithm/i);
+  const client = new DashboardClient({ url: 'http://127.0.0.1:1', email: EMAIL, password: PASSWORD });
+  await assert.rejects(client.stats(), /cannot reach dashboard/i);
 });
 
 test('endpoint wrappers hit the right routes', async () => {
@@ -71,7 +71,7 @@ test('endpoint wrappers hit the right routes', async () => {
   assert.deepEqual(byPath('/api/jobs').body, { text: 'hello', mediaUrls: ['u'], mode: 'external', group: null });
   const queues = fake.requests.filter((r) => r.path.endsWith('/queue'));
   assert.deepEqual(queues[0].body, { scheduledFor: '2026-10-05T10:00:00.000Z' });
-  assert.deepEqual(queues[1].body, {}, 'no scheduledFor => xgorithm picks the best-hour slot');
+  assert.deepEqual(queues[1].body, {}, 'no scheduledFor => dashboard picks the best-hour slot');
   assert.deepEqual(byPath('/api/jobs/send-all').body, { type: 'post' });
   await fake.close();
 });

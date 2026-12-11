@@ -6,9 +6,9 @@ const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
 const { createMcpServer } = require('../src/mcp');
 const { setup, cand, hoursAgo } = require('./helpers/env');
 
-async function connect(seed, env) {
+async function connect(seed, env, mcpOpts) {
   const t = await setup(seed, env);
-  const server = createMcpServer(t.core);
+  const server = createMcpServer(t.core, mcpOpts);
   const client = new Client({ name: 'test', version: '0' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -204,12 +204,13 @@ test('writing_rules with no settings or voice returns empty strings', async () =
   await m.close();
 });
 
-test('rules.md is attached to previews and writing_rules, and read fresh each call', async () => {
+test('rules are attached to previews and writing_rules, read fresh each call; the data dir rules.md wins over the package one', async () => {
   const fs = require('fs');
-  const file = require('path').join(__dirname, '..', 'rules.md');
-  const orig = fs.readFileSync(file, 'utf8');
-  const t = await connect();
+  const file = require('path').join(require('os').tmpdir(), `xmcp-rules-${process.pid}.md`);
+  const t = await connect(undefined, undefined, { rulesFile: file });
   try {
+    const pkg = fs.readFileSync(require('path').join(__dirname, '..', 'rules.md'), 'utf8').trim();
+    assert.equal((await t.call('writing_rules', { kind: 'post' })).data.customRules, pkg, 'no user file: the packaged rules');
     fs.writeFileSync(file, 'RULE-ONE');
     const p = await t.call('follow', { handle: 'someone' });
     assert.equal(p.data.status, 'preview');
@@ -218,7 +219,7 @@ test('rules.md is attached to previews and writing_rules, and read fresh each ca
     assert.equal((await t.call('writing_rules', { kind: 'post' })).data.customRules, 'RULE-TWO');
     assert.equal((await t.call('queue')).data.customRules, undefined);
   } finally {
-    fs.writeFileSync(file, orig);
+    fs.rmSync(file, { force: true });
     await t.close();
   }
 });

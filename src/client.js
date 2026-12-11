@@ -2,8 +2,8 @@
 
 const SCRAPE_TIMEOUT_MS = 150e3;
 
-// Thin authenticated client for the xgorithm HTTP API.
-class XgorithmClient {
+// Thin authenticated client for the dashboard HTTP API.
+class DashboardClient {
   constructor({ url, email, password, pairingCode }) {
     this.url = String(url || 'http://127.0.0.1:3920').replace(/\/+$/, '');
     this.email = email;
@@ -22,7 +22,7 @@ class XgorithmClient {
         signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
       });
     } catch (err) {
-      throw new Error(`cannot reach xgorithm at ${this.url} (${err.cause?.code || err.message}). Is the server running?`);
+      throw new Error(`cannot reach dashboard at ${this.url} (${err.cause?.code || err.message}). Is the server running?`);
     }
     const text = await res.text();
     let data = {};
@@ -34,13 +34,13 @@ class XgorithmClient {
     // A pairing code (set by /x-login) wins over email + password.
     if (this.pairingCode) {
       const r = await this.raw('POST', '/api/auth/pair-login', { pairingCode: this.pairingCode });
-      if (!r.ok || !r.data.access_token) throw new Error(`xgorithm login with pairing code ${this.pairingCode} failed (${r.status}): ${r.data.error || 'no token'}. Run /x-login with the code from the dashboard.`);
+      if (!r.ok || !r.data.access_token) throw new Error(`dashboard login with pairing code ${this.pairingCode} failed (${r.status}): ${r.data.error || 'no token'}. Run /x-login with the code from the dashboard.`);
       this.token = r.data.access_token;
       return;
     }
-    if (!this.email || !this.password) throw new Error('XGORITHM_EMAIL and XGORITHM_PASSWORD are not set (see .env.example)');
+    if (!this.email || !this.password) throw new Error('X_MCP_DASHBOARD_EMAIL and X_MCP_DASHBOARD_PASSWORD are not set (see .env.example)');
     const r = await this.raw('POST', '/api/auth/login', { email: this.email, password: this.password });
-    if (!r.ok || !r.data.access_token) throw new Error(`xgorithm login failed (${r.status}): ${r.data.error || 'no token'}`);
+    if (!r.ok || !r.data.access_token) throw new Error(`dashboard login failed (${r.status}): ${r.data.error || 'no token'}`);
     this.token = r.data.access_token;
   }
 
@@ -52,7 +52,7 @@ class XgorithmClient {
       r = await this.raw(method, path, body, { authorization: `Bearer ${this.token}` }, timeoutMs);
     }
     if (!r.ok) {
-      throw Object.assign(new Error(`xgorithm ${method} ${path} failed (${r.status}): ${r.data.error || JSON.stringify(r.data).slice(0, 200)}`), { status: r.status, data: r.data });
+      throw Object.assign(new Error(`dashboard ${method} ${path} failed (${r.status}): ${r.data.error || JSON.stringify(r.data).slice(0, 200)}`), { status: r.status, data: r.data });
     }
     return r.data;
   }
@@ -121,4 +121,4 @@ class XgorithmClient {
   sendAll({ type } = {}) { return this.request('POST', '/api/jobs/send-all', type ? { type } : {}); }
 }
 
-module.exports = { XgorithmClient };
+module.exports = { DashboardClient };

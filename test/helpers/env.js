@@ -2,8 +2,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startFake, EMAIL, PASSWORD } = require('./fake-xgorithm');
-const { XgorithmClient } = require('../../src/client');
+const { startFake, EMAIL, PASSWORD } = require('./fake-dashboard');
+const { DashboardClient } = require('../../src/client');
 const { createStore } = require('../../src/store');
 const { createCore } = require('../../src/core');
 const { createCache } = require('../../src/cache');
@@ -21,8 +21,11 @@ async function setup(seed = {}, extraEnv = {}, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-core-'));
   const imgPath = path.join(dir, 'shot.png');
   fs.writeFileSync(imgPath, PNG);
-  const client = new XgorithmClient({ url: fake.url, email: EMAIL, password: PASSWORD });
+  const client = new DashboardClient({ url: fake.url, email: EMAIL, password: PASSWORD });
   const store = createStore(path.join(dir, 'data'));
+  store.upsertProject({ name: 'acme', brief: 'Reddit lead generation for small SaaS founders.', launchStatus: 'pre-launch' });
+  store.upsertProject({ name: 'Widgets', brief: 'A widget shop.', launchStatus: 'pre-launch' });
+  store.upsertProject({ name: 'x-mcp', brief: 'An MCP server for X.', launchStatus: 'pre-launch' });
   const env = { X_MCP_CLAUDE_BIN: FAKE_CLAUDE, ...extraEnv };
   const clock = { now: NOW };
   const cacheFile = path.join(dir, 'cache.json');

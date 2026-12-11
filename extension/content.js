@@ -15,7 +15,7 @@ const BLOCKER_RE = /unusual activity|verify your identity|account.*locked|try ag
 
 function vlog(msg, data) {
   try {
-    console.log('[xgorithm:content]', msg, data !== undefined ? data : '');
+    console.log('[xmcp:content]', msg, data !== undefined ? data : '');
     chrome.runtime.sendMessage({ type: 'vlog', msg, data }).catch(() => {});
   } catch {
     /* ignore */
@@ -510,7 +510,7 @@ async function executeInstruction(instruction) {
 }
 
 // ponytail: expose for goal6 synthetic DOM proof (Playwright inject)
-globalThis.__xgorithmTest = {
+globalThis.__xmcpTest = {
   detectBlocker,
   executeInstruction,
   scrapeArticles,
@@ -524,11 +524,11 @@ globalThis.__xgorithmTest = {
 };
 
 // Reinject-safe: force-inject updates the executor; only one listener stays registered.
-globalThis.__xgorithmExecuteInstruction = executeInstruction;
+globalThis.__xmcpExecuteInstruction = executeInstruction;
 
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-  if (!globalThis.__xgorithmListenerInstalled) {
-    globalThis.__xgorithmListenerInstalled = true;
+  if (!globalThis.__xmcpListenerInstalled) {
+    globalThis.__xmcpListenerInstalled = true;
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (message.type === 'ping') {
         sendResponse({ ok: true, pong: true });
@@ -541,13 +541,13 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
         return true;
       }
       if (message.type === 'inline_draft_result') {
-        globalThis.__xgorithmOnInlineDraft?.(message);
+        globalThis.__xmcpOnInlineDraft?.(message);
         sendResponse({ ok: true });
         return false;
       }
       if (message.type !== 'execute') return false;
 
-      const run = globalThis.__xgorithmExecuteInstruction || executeInstruction;
+      const run = globalThis.__xmcpExecuteInstruction || executeInstruction;
       run(message.instruction)
         .then((result) => sendResponse({ ok: true, result }))
         .catch((err) => sendResponse({ ok: false, error: String(err) }));
@@ -570,37 +570,37 @@ function currentTweetContext() {
 }
 
 function ensureInlineUi() {
-  if (document.getElementById('xgorithm-inline-root')) return;
+  if (document.getElementById('xmcp-inline-root')) return;
   const root = document.createElement('div');
-  root.id = 'xgorithm-inline-root';
+  root.id = 'xmcp-inline-root';
   root.innerHTML = `
     <style>
-      #xgorithm-inline-root { position: fixed; right: 18px; bottom: 88px; z-index: 2147483646; font-family: system-ui, sans-serif; }
-      #xgorithm-inline-root button { cursor: pointer; border: 0; border-radius: 999px; padding: 10px 14px; background: #0f7a5a; color: #fff; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
-      #xgorithm-inline-panel { display:none; margin-bottom: 10px; width: min(340px, calc(100vw - 36px)); background: #fff; color: #111; border: 1px solid rgba(0,0,0,.12); border-radius: 14px; padding: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
-      #xgorithm-inline-panel.open { display:block; }
-      #xgorithm-inline-panel textarea { width: 100%; min-height: 88px; resize: vertical; font: inherit; }
-      #xgorithm-inline-panel .row { display:flex; gap:8px; margin-top:8px; }
-      #xgorithm-inline-panel .row button { flex:1; }
-      #xgorithm-inline-panel .ghost { background:#eef2f5; color:#111; }
-      #xgorithm-inline-status { font-size: 12px; color:#5a6570; margin-top:6px; }
+      #xmcp-inline-root { position: fixed; right: 18px; bottom: 88px; z-index: 2147483646; font-family: system-ui, sans-serif; }
+      #xmcp-inline-root button { cursor: pointer; border: 0; border-radius: 999px; padding: 10px 14px; background: #0f7a5a; color: #fff; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+      #xmcp-inline-panel { display:none; margin-bottom: 10px; width: min(340px, calc(100vw - 36px)); background: #fff; color: #111; border: 1px solid rgba(0,0,0,.12); border-radius: 14px; padding: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+      #xmcp-inline-panel.open { display:block; }
+      #xmcp-inline-panel textarea { width: 100%; min-height: 88px; resize: vertical; font: inherit; }
+      #xmcp-inline-panel .row { display:flex; gap:8px; margin-top:8px; }
+      #xmcp-inline-panel .row button { flex:1; }
+      #xmcp-inline-panel .ghost { background:#eef2f5; color:#111; }
+      #xmcp-inline-status { font-size: 12px; color:#5a6570; margin-top:6px; }
     </style>
-    <div id="xgorithm-inline-panel">
+    <div id="xmcp-inline-panel">
       <div style="font-weight:700;margin-bottom:6px;">Draft reply</div>
-      <textarea id="xgorithm-inline-text" placeholder="AI draft appears here…"></textarea>
+      <textarea id="xmcp-inline-text" placeholder="AI draft appears here…"></textarea>
       <div class="row">
-        <button type="button" class="ghost" id="xgorithm-inline-regen">Regenerate</button>
-        <button type="button" id="xgorithm-inline-send">Approve & send</button>
+        <button type="button" class="ghost" id="xmcp-inline-regen">Regenerate</button>
+        <button type="button" id="xmcp-inline-send">Approve & send</button>
       </div>
-      <div id="xgorithm-inline-status"></div>
+      <div id="xmcp-inline-status"></div>
     </div>
-    <button type="button" id="xgorithm-inline-toggle">Draft reply</button>
+    <button type="button" id="xmcp-inline-toggle">Draft reply</button>
   `;
   document.documentElement.appendChild(root);
 
-  const panel = root.querySelector('#xgorithm-inline-panel');
-  const status = root.querySelector('#xgorithm-inline-status');
-  const textEl = root.querySelector('#xgorithm-inline-text');
+  const panel = root.querySelector('#xmcp-inline-panel');
+  const status = root.querySelector('#xmcp-inline-status');
+  const textEl = root.querySelector('#xmcp-inline-text');
   const requestId = () => `inline-${Date.now()}`;
 
   async function requestDraft() {
@@ -611,7 +611,7 @@ function ensureInlineUi() {
     }
     status.textContent = 'Drafting…';
     const id = requestId();
-    globalThis.__xgorithmInlineRequestId = id;
+    globalThis.__xmcpInlineRequestId = id;
     chrome.runtime.sendMessage({
       type: 'inline_draft_request',
       requestId: id,
@@ -630,12 +630,12 @@ function ensureInlineUi() {
     });
   }
 
-  root.querySelector('#xgorithm-inline-toggle').onclick = async () => {
+  root.querySelector('#xmcp-inline-toggle').onclick = async () => {
     const open = panel.classList.toggle('open');
     if (open) await requestDraft();
   };
-  root.querySelector('#xgorithm-inline-regen').onclick = () => requestDraft();
-  root.querySelector('#xgorithm-inline-send').onclick = () => {
+  root.querySelector('#xmcp-inline-regen').onclick = () => requestDraft();
+  root.querySelector('#xmcp-inline-send').onclick = () => {
     const ctx = currentTweetContext();
     const text = textEl.value.trim();
     if (!ctx || !text) {
@@ -656,8 +656,8 @@ function ensureInlineUi() {
     });
   };
 
-  globalThis.__xgorithmOnInlineDraft = (message) => {
-    if (message.requestId && message.requestId !== globalThis.__xgorithmInlineRequestId) return;
+  globalThis.__xmcpOnInlineDraft = (message) => {
+    if (message.requestId && message.requestId !== globalThis.__xmcpInlineRequestId) return;
     if (!message.ok) {
       status.textContent = message.error || 'Draft failed';
       return;
@@ -674,8 +674,8 @@ async function maybePassiveScrape() {
 }
 
 // Force-reinject re-runs this file; the timers below must only be armed once.
-if (typeof chrome !== 'undefined' && !globalThis.__xgorithmBooted) {
-  globalThis.__xgorithmBooted = true;
+if (typeof chrome !== 'undefined' && !globalThis.__xmcpBooted) {
+  globalThis.__xmcpBooted = true;
   let profileOkAt = 0;
   const maybeReportProfile = () => {
     if (!/x\.com|twitter\.com/i.test(location.hostname)) return;
@@ -692,7 +692,6 @@ if (typeof chrome !== 'undefined' && !globalThis.__xgorithmBooted) {
 
   setTimeout(() => { maybePassiveScrape(); }, 8000);
   setInterval(() => { maybePassiveScrape(); }, 10 * 60 * 1000);
-  // Draft-reply overlay belongs to the xgorithm dashboard extension, not this executor.
 }
 
 console.log('[x-mcp] content script ready on', location.hostname);

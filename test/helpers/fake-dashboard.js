@@ -1,6 +1,6 @@
 'use strict';
 
-// In-memory stand-in for the xgorithm API. Records every request so tests can prove
+// In-memory stand-in for the dashboard API. Records every request so tests can prove
 // what was (and was not) called. Never talks to the real server.
 const http = require('http');
 const { randomUUID } = require('crypto');
@@ -22,7 +22,7 @@ async function startFake(seed = {}) {
     // live scrape: seed.live = { community: { '<id or label>': items }, profile: items }; seed.liveError = { status, error }
     live: seed.live || { community: {}, profile: [] },
     liveError: seed.liveError || null,
-    settings: seed.settings || { communities: [{ id: '1493446837214187523', label: 'Build in public', url: 'https://x.com/i/communities/1493446837214187523' }] },
+    settings: seed.settings || { communities: [{ id: '4444444444444444444', label: 'Build in public', url: 'https://x.com/i/communities/4444444444444444444' }] },
     // seed.createAs: simulate an old server that ignores type/tweetUrl/texts and rewrites the item
     createAs: seed.createAs || null,
     discovered: seed.discovered || [],

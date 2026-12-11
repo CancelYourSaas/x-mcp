@@ -1,6 +1,6 @@
 'use strict';
 
-// Local backend: what the xgorithm server used to hold (settings, drafts/queue/calendar, harvested posts,
+// Local backend: what the dashboard server used to hold (settings, drafts/queue/calendar, harvested posts,
 // discovered communities, the accounts you follow) lives in one JSON file per X account, and every X action
 // goes through the extension. Same method names as client.js, so core.js runs on either.
 const fs = require('fs');
@@ -557,10 +557,10 @@ class LocalBackend {
 
 module.exports = { LocalBackend, createDoc, DEFAULTS };
 
-// The backend the MCP server and the web UI use: local unless X_MCP_BACKEND=xgorithm.
+// The backend the MCP server and the web UI use: local unless X_MCP_BACKEND=dashboard.
 function createBackend(cfg, { accounts, extension }) {
-  if (cfg.backend === 'xgorithm') return new (require('./client').XgorithmClient)(cfg);
-  if (cfg.backend !== 'local') throw new Error(`X_MCP_BACKEND must be local or xgorithm, got ${JSON.stringify(cfg.backend)}`);
+  if (cfg.backend === 'dashboard') return new (require('./client').DashboardClient)(cfg);
+  if (cfg.backend !== 'local') throw new Error(`X_MCP_BACKEND must be local or dashboard, got ${JSON.stringify(cfg.backend)}`);
   const backend = new LocalBackend({ doc: accounts.local, extension, mediaDir: path.join(cfg.dataDir, 'media'), env: cfg.env, ttlMinutes: cfg.cache.ttlMinutes });
   // Only the process that owns the extension socket sends queued posts, so two sessions never send one twice.
   if (extension && !extension.remote) backend.start();

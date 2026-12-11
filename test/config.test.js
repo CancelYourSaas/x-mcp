@@ -13,17 +13,30 @@ test('parseEnvFile handles comments, quotes and blanks', () => {
 
 test('loadConfig reads .env, real env wins, defaults apply', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-cfg-'));
-  fs.writeFileSync(path.join(dir, '.env'), 'XGORITHM_EMAIL=file@example.com\nXGORITHM_PASSWORD=secret\n');
-  const c = loadConfig({ root: dir, env: { XGORITHM_EMAIL: 'env@example.com' } });
+  fs.writeFileSync(path.join(dir, '.env'), 'X_MCP_DASHBOARD_EMAIL=file@example.com\nX_MCP_DASHBOARD_PASSWORD=secret\n');
+  const c = loadConfig({ root: dir, home: path.join(dir, 'home'), env: { X_MCP_DASHBOARD_EMAIL: 'env@example.com' } });
   assert.equal(c.email, 'env@example.com');
   assert.equal(c.password, 'secret');
   assert.equal(c.url, 'http://127.0.0.1:3920');
   assert.equal(c.port, 3960);
-  assert.equal(c.dataDir, path.join(dir, 'data'));
+  assert.equal(c.dataDir, path.join(dir, 'home', '.x-mcp'));
 });
 
-test('web port must stay out of 3920-3951', () => {
-  for (const port of ['3920', '3935', '3951']) assert.throws(() => loadConfig({ root: os.tmpdir(), env: { X_MCP_PORT: port } }), /3920-3951/);
-  assert.equal(loadConfig({ root: os.tmpdir(), env: { X_MCP_PORT: '3952' } }).port, 3952);
+test('data dir: X_MCP_DATA_DIR, else ~/.x-mcp, never inside the package; <data dir>/.env is read too', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-cfg-'));
+  const home = path.join(dir, 'home');
+  assert.equal(loadConfig({ root: dir, home, env: {} }).dataDir, path.join(home, '.x-mcp'));
+  assert.equal(loadConfig({ root: dir, home, env: {} }).cache.file, path.join(home, '.x-mcp', 'cache.json'));
+  const custom = path.join(dir, 'custom');
+  assert.equal(loadConfig({ root: dir, home, env: { X_MCP_DATA_DIR: custom } }).dataDir, custom);
+  fs.mkdirSync(custom);
+  fs.writeFileSync(path.join(custom, '.env'), 'X_MCP_MODEL=haiku\nX_MCP_PORT=4001\n');
+  fs.writeFileSync(path.join(dir, '.env'), 'X_MCP_PORT=4002\n');
+  const c = loadConfig({ root: dir, home, env: { X_MCP_DATA_DIR: custom } });
+  assert.equal(c.env.X_MCP_MODEL, 'haiku');
+  assert.equal(c.port, 4002, 'the .env next to the package wins over the data dir one');
+});
+
+test('web port must be a port number', () => {
   assert.throws(() => loadConfig({ root: os.tmpdir(), env: { X_MCP_PORT: 'abc' } }), /X_MCP_PORT/);
 });

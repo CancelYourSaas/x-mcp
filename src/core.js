@@ -63,7 +63,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (job.type === 'reply' && !job.tweetUrl) throw new Error(`reply ${job.id} has no target tweet`);
   }
 
-  // Everything we already replied to: the local ledger plus reply jobs xgorithm has queued, sending or done.
+  // Everything we already replied to: the local ledger plus reply jobs the dashboard has queued, sending or done.
   async function sentReplies() {
     const ledger = store.replies();
     const known = new Set(ledger.map((r) => r.jobId).filter(Boolean));
@@ -130,15 +130,15 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     return [(await client.uploadMedia(dataUrl)).url];
   }
 
-  // The local backend sends synchronously (done + url); xgorithm only accepts the job (sending).
+  // The local backend sends synchronously (done + url); the dashboard backend only accepts the job (sending).
   const sentStatus = (r, fallback = 'sending') => (r?.item?.status === 'done' ? { status: 'sent', url: r.item.publishedUrl || null } : { status: fallback });
   const statusId = (url) => String(url || '').match(/status\/(\d+)/)?.[1] || null;
-  const whyFailed = (err) => String(err.message || err).replace(/^xgorithm \w+ \S+ failed \(\d+\): /, '');
+  const whyFailed = (err) => String(err.message || err).replace(/^dashboard \w+ \S+ failed \(\d+\): /, '');
 
   const communityList = (cfg) => (cfg.communities || []).map((c) => ({ label: c.label, id: c.id, url: c.url, active: true }));
   const failure = (err) => `live scrape failed (${err.status || 'error'}): ${whyFailed(err)}`;
 
-  // The cache key of a community: its id when it is configured in xgorithm, else the normalised name.
+  // The cache key of a community: its id when it is configured in the dashboard, else the normalised name.
   async function resolveTarget(group) {
     try { // "buildinpublic" -> the configured label "Build in public"
       const hit = ((await client.settings()).communities || []).find((c) => gnorm(c.label) === gnorm(group) || c.id === group);
@@ -214,7 +214,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   async function createVerified({ type = 'post', text, texts, tweetUrl, mediaUrls }) {
     const { item } = await client.createJob({ type, text, texts, tweetUrl, mediaUrls });
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    // how xgorithm stores each kind: a thread is a post with texts, a quote a post with mode source-quote
+    // how the dashboard stores each kind: a thread is a post with texts, a quote a post with mode source-quote
     const storedType = type === 'reply' ? 'reply' : 'post';
     const problems = [];
     if (item?.type !== storedType) problems.push(`type ${item?.type} instead of ${storedType}`);
@@ -226,7 +226,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (problems.length) {
       let skipped = 'skipped';
       try { await client.skip(item.id); } catch (err) { skipped = `COULD NOT BE SKIPPED (${err.message}); delete or skip it by hand`; }
-      throw new Error(`xgorithm created draft ${item?.id} that does not match the request (${problems.join('; ')}), so it was ${skipped} and nothing was sent. The server does not support ${type} jobs yet (or changed the content): update xgorithm.`);
+      throw new Error(`the dashboard created draft ${item?.id} that does not match the request (${problems.join('; ')}), so it was ${skipped} and nothing was sent. The server does not support ${type} jobs yet (or changed the content): update the dashboard.`);
     }
     return item;
   }
@@ -349,7 +349,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   const isBool = (v) => typeof v === 'boolean';
   const isTone = (v) => typeof v === 'string' && v.length <= 600;
   const isTime = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-  // writable xgorithm settings: check, and whether changing it affects what gets published (needs confirm)
+  // writable dashboard settings: check, and whether changing it affects what gets published (needs confirm)
   const SETTING_RULES = {
     postsPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
     repliesPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
@@ -396,8 +396,8 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     }
     let me;
     try { me = await client.me(); } catch (err) {
-      // ponytail: xgorithm down should not hide whether the extension is connected
-      return { directExtension, xgorithm: `not running (optional, only the dashboard tools need it): ${err.message}`, server: client.url };
+      // ponytail: dashboard down should not hide whether the extension is connected
+      return { directExtension, dashboard: `not running (optional, only the dashboard tools need it): ${err.message}`, server: client.url };
     }
     const [cfg, q] = await Promise.all([client.settings().catch(() => ({})), client.scheduled({ status: 'active' }).catch(() => ({ items: [] }))]);
     const c = cfg.settings || cfg;
@@ -407,7 +407,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       pairingCode: me.pairingCode,
       authVia: client.pairingCode ? 'pairing code (/x-login)' : 'email + password (.env)',
       xHandle: me.profile?.handle || null,
-      extension: me.extensionConnected ? 'connected' : 'NOT connected: open Chrome with the Xgorithm extension and pair it with this code',
+      extension: me.extensionConnected ? 'connected' : 'NOT connected: open Chrome with the Dashboard extension and pair it with this code',
       directExtension,
       automation: c.enabled ? 'on' : 'off',
       today: { posts: `${me.postsSentToday ?? 0}/${c.postsPerDay ?? '?'}`, replies: `${me.repliesSentToday ?? 0}/${c.repliesPerDay ?? '?'}` },
@@ -598,7 +598,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         key = hit.key;
       }
       const p = cache.clearPreview(key);
-      if (!confirm) return { status: 'preview', target: target || 'everything', ...p, instruction: `Nothing was deleted. To proceed, call again with confirm:true. This drops ${p.posts} cached post(s) from ${p.targets} target(s); xgorithm is not touched.` };
+      if (!confirm) return { status: 'preview', target: target || 'everything', ...p, instruction: `Nothing was deleted. To proceed, call again with confirm:true. This drops ${p.posts} cached post(s) from ${p.targets} target(s); the dashboard is not touched.` };
       return { status: 'cleared', target: target || 'everything', ...cache.clear(key) };
     },
 
@@ -674,7 +674,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const changes = {};
       for (const [k, v] of Object.entries(patch)) if (JSON.stringify(cfg[k] ?? null) !== JSON.stringify(v)) changes[k] = { from: cfg[k] ?? null, to: v };
       const risky = Object.keys(changes).filter((k) => SETTING_RULES[k].risky);
-      if (risky.length && !confirm) return { status: 'preview', changes, instruction: `${CONFIRM} This changes what xgorithm publishes (${risky.join(', ')}).` };
+      if (risky.length && !confirm) return { status: 'preview', changes, instruction: `${CONFIRM} This changes what the dashboard publishes (${risky.join(', ')}).` };
       await client.putSettings(patch);
       return { status: 'updated', changes, settings: await readSettings() };
     },
@@ -822,7 +822,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         const ids = new Set(store.jobIdsFor(proj.name));
         recent = (await client.jobs()).items.filter((j) => ids.has(j.id)).slice(-15).map((j) => j.text);
       }
-      // The account's voice brief, post modes and reply tone live in xgorithm settings; best effort, never blocks generation.
+      // The account's voice brief, post modes and reply tone live in the dashboard settings; best effort, never blocks generation.
       const [cfg, voice] = await Promise.all([client.settings().catch(() => ({})), client.voice().catch(() => ({}))]);
       const v = voice?.voice || {};
       const style = {

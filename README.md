@@ -2,25 +2,37 @@
 
 Claude for X: an MCP server, a local web page, and a Chrome extension that does the X actions in your own logged-in browser. x-mcp keeps its own drafts, queue, calendar, stats, settings and scraped posts; nothing else needs to run.
 
+## Install
+
+```bash
+claude mcp add x -- npx -y @cancelyoursaas/x-mcp
+```
+
+Node 20 or newer. The server starts over stdio when Claude Code launches it, and opens the local bridge the Chrome extension connects to.
+
 ## Extension
 
-```bash
-# Chrome (or Comet) → chrome://extensions → Developer mode → Load unpacked → this repo's extension/
-# From WSL, Windows Chrome needs: \\wsl.localhost\Ubuntu\home\chris\projects\cancelyoursaas\agents-mcps\x-mcp\extension
-```
-
-One time only: the browser keeps it across restarts, and the `reload_extension` tool picks up code edits. The extension connects to `ws://127.0.0.1:3961` (opened by `npm run mcp` or `npm start`). The toolbar icon shows a green X while connected and a red X when offline (click it to reconnect). Stay logged in on x.com. `x_status` shows your handle, the connection, the queue and harvests.
-
-## Setup
+The extension does the X actions in your own logged-in browser. It is shipped inside the package.
 
 ```bash
-cd /home/chris/projects/cancelyoursaas/agents-mcps/x-mcp
-npm install
-claude mcp add x-mcp -- node /home/chris/projects/cancelyoursaas/agents-mcps/x-mcp/src/mcp.js
-npm start        # optional web UI: http://127.0.0.1:3960
+npx -y @cancelyoursaas/x-mcp extension-path   # prints the folder to load
 ```
 
-Optional `.env` keys: `X_MCP_PORT` (web UI, default 3960), `X_MCP_DATA_DIR`, `X_MCP_CACHE_TTL_MINUTES` (how long a scrape is reused, default 1440 = one day), `X_MCP_MODEL` / `X_MCP_CLAUDE_BIN` (drafting with the Claude CLI). `X_MCP_BACKEND=xgorithm` switches back to the old xgorithm dashboard server (`XGORITHM_URL`, `XGORITHM_EMAIL`, `XGORITHM_PASSWORD`).
+Chrome (or Comet) → `chrome://extensions` → Developer mode → Load unpacked → pick the folder that command prints. On WSL it prints the `\\wsl.localhost\...` form that Windows Chrome needs.
+
+One time only: the browser keeps it across restarts. The extension connects to `ws://127.0.0.1:3961` (opened by the MCP server). The toolbar icon shows a green X while connected and a red X when offline (click it to reconnect). Stay logged in on x.com. `x_status` shows your handle, the connection, the queue and harvests. The npx cache can be cleared or move on upgrades; for a stable folder install it once with `npm i -g @cancelyoursaas/x-mcp` and load the path `x-mcp extension-path` prints. After an upgrade, run `reload_extension` (or reload it in `chrome://extensions`).
+
+## Web UI (optional)
+
+```bash
+npx -y -p @cancelyoursaas/x-mcp x-mcp-web    # http://127.0.0.1:3960
+```
+
+## Settings
+
+Optional environment variables (or a `.env` file in the data folder): `X_MCP_DATA_DIR` (where state is kept), `X_MCP_PORT` (web UI, default 3960), `X_MCP_CACHE_TTL_MINUTES` (how long a scrape is reused, default 1440 = one day), `X_MCP_MODEL` / `X_MCP_CLAUDE_BIN` (drafting with the Claude CLI). `X_MCP_BACKEND=dashboard` switches to an external dashboard server (`X_MCP_DASHBOARD_URL`, `X_MCP_DASHBOARD_EMAIL`, `X_MCP_DASHBOARD_PASSWORD`); most people never need it. Pass them to Claude Code with `claude mcp add x -e X_MCP_DATA_DIR=/some/folder -- npx -y @cancelyoursaas/x-mcp`.
+
+Your own writing rules go in `<data folder>/rules.md`; it replaces the generic rules shipped in the package and is read fresh on every call.
 
 **Scheduler.** While an x-mcp process owns the extension socket (an MCP session or `npm start`), it checks every 30 s and sends queued posts that are due (setting `enabled`), and runs the daily community/source harvests when they are switched on. Nothing is sent while x-mcp is not running; due posts go out when it starts again. Without a time, a post gets the next free slot: `postsPerDay` spread evenly over `postWindowStart`-`postWindowEnd`.
 
@@ -34,7 +46,7 @@ Read
 | `reply_opportunities {topic?, group?, limit}` | "Reply opportunities about pricing in buildinpublic" |
 | `search_posts {query, group?, days?}` | "Find posts about churn I've seen this month" |
 | `my_latest_posts {limit}` / `my_replies {}` | "My latest posts" / "What did I already reply to?" |
-| `my_following {handle?, search?, refresh?}` | "Who do I follow?" / "Does @levelsio follow @marclou?" |
+| `my_following {handle?, search?, refresh?}` | "Who do I follow?" / "Does @alice follow @bob?" |
 | `my_communities {refresh?, track?}` | "Which communities am I in? Track them all" |
 | `followers {}` | "How many followers do I have, and how fast am I growing?" |
 | `queue {}` / `calendar {from, to}` / `stats {days}` | "What is scheduled next week?" |
@@ -48,7 +60,7 @@ Never publishes
 | Tool | Example prompt |
 |---|---|
 | `draft_reply {candidateId, tone?}` | "Draft a reply to #3" (written by the Claude CLI in your tone) |
-| `create_drafts` / `generate_batch` / `edit_draft` / `ignore_candidate` / `upsert_project` | "Generate 5 days of posts for leadreplies" |
+| `create_drafts` / `generate_batch` / `edit_draft` / `ignore_candidate` / `upsert_project` | "Generate 5 days of posts for my-project" |
 | `add_community` / `remove_community` / `discover_communities {category?}` | "Find Business communities" |
 | `add_source` / `remove_source` / `update_settings {patch}` | "Set my reply tone to ...", "Post 3 times a day between 09:00 and 18:00" |
 | `harvest_communities` / `harvest_sources` / `clear_cache` | "Harvest the communities now" |
@@ -78,7 +90,7 @@ Media: up to 4 png/jpg/gif/webp images (5 MB each) or one mp4/mov/webm video (15
 
 ## Data
 
-Per X account in `data/accounts/<X user id>/` (gitignored): `local.json` (settings, jobs, scraped posts, communities, following lists), `store.json` (projects, reply ledger, follower log), `cache.json` (scrape snapshots). Uploaded media is kept in `data/media/`. The extension reports the logged-in account, so switching X accounts switches the data.
+All state is kept outside the package, in `~/.x-mcp` by default (set `X_MCP_DATA_DIR` to change it), so upgrading or clearing the npx cache never touches it. Per X account in `accounts/<X user id>/`: `local.json` (settings, jobs, scraped posts, communities, following lists), `store.json` (projects, reply ledger, follower log), `cache.json` (scrape snapshots). `media/` holds uploaded media, and `current-account` names the active account. The extension reports the logged-in account, so switching X accounts switches the data. A fresh install starts empty: no accounts, no projects, no sources. Nothing is sent anywhere except to X through your own browser (and to the Claude CLI when you ask for a draft).
 
 ## X's new layout
 
@@ -96,4 +108,8 @@ X ignores scripted clicks on some new buttons and flips a button before its requ
 npm test
 ```
 
-`node --test` with a fake extension, a fake xgorithm server and a fake `claude` binary; no network.
+`node --test` with a fake extension, a fake dashboard server and a fake `claude` binary; no network.
+
+## License
+
+MIT
