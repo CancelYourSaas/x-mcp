@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.CancelYourSaas/x-mcp",
+  "title": "X (Twitter) MCP",
+  "description": "Run your X account from your AI: find reply chances, draft, schedule and post via your browser.",
+  "repository": {
+    "url": "https://github.com/CancelYourSaas/x-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://cancelyoursaas.com/mcp/x-mcp",
+  "version": "0.1.2",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@cancelyoursaas/x-mcp",
+      "version": "0.1.2",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
