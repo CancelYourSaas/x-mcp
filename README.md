@@ -1,5 +1,7 @@
 # x-mcp
 
+[![x-mcp MCP server](https://glama.ai/mcp/servers/CancelYourSaas/x-mcp/badges/score.svg)](https://glama.ai/mcp/servers/CancelYourSaas/x-mcp)
+
 Claude MCP, its tools, and a lightweight Chrome extension that performs the X (Twitter) actions those tools ask for. The growth dashboard stays in the separate [xgorithm](https://github.com/CJinTheLoop/xgorithm) repo. Scheduling, drafts, and settings still go through that dashboard's HTTP API. A post, reply, quote, follow, or profile change goes straight to this extension when it is connected.
 
 ## Extension
@@ -128,3 +130,7 @@ npm test
 Uses `node --test` with a fake xgorithm HTTP server and a fake `claude` binary (`X_MCP_CLAUDE_BIN`); no network and never the real xgorithm.
 
 **Reply ledger.** Every reply sent through `reply`, `send_reply` or `send_now` is saved in `data/store.json` (`replies`: tweetId, tweetUrl, text, jobId, at). Before replying, x-mcp checks that ledger plus xgorithm's queued/sending/done reply jobs and refuses a second reply to the same post (matched by status id, so `twitter.com/...?s=20` = `x.com/...`); nothing is sent. Replying to a different comment in the same thread is allowed (own status id). `allowRepeat: true` overrides on purpose. `my_replies` lists the history.
+
+## Try it on Glama
+
+[x-mcp on Glama](https://glama.ai/mcp/servers/CancelYourSaas/x-mcp) lists every tool this server exposes with its quality score, and you can test it online in the [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
