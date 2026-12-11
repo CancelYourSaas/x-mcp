@@ -33,6 +33,13 @@
   "author": "CancelYourSaaS",
   "license": "MIT",
   "homepage": "https://cancelyoursaas.com/mcp/x-mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CancelYourSaas/x-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CancelYourSaas/x-mcp/issues"
+  },
   "publishConfig": {
     "access": "public"
   },
