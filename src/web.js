@@ -91,7 +91,7 @@ async function main() {
   const { createExtensionBridge } = require('./bridge');
   const cfg = loadConfig();
   const accounts = require('./accounts').createAccounts(cfg);
-  const extension = await createExtensionBridge({ onAccount: accounts.setCurrent }).catch((err) => {
+  const extension = await createExtensionBridge({ onAccount: accounts.setCurrent, onProfile: accounts.setHandle }).catch((err) => {
     console.error(`x-mcp extension bridge did not start: ${err.message}`);
     return null;
   });

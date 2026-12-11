@@ -183,7 +183,7 @@ async function main() {
   const accounts = createAccounts(cfg);
   let extension = null;
   try {
-    extension = await createExtensionBridge({ onAccount: accounts.setCurrent });
+    extension = await createExtensionBridge({ onAccount: accounts.setCurrent, onProfile: accounts.setHandle });
     console.error(`x-mcp extension bridge on ws://127.0.0.1:${extension.port}`);
   } catch (err) {
     console.error(`x-mcp extension bridge did not start: ${err.message}`);

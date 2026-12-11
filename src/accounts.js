@@ -41,6 +41,14 @@ function createAccounts({ dataDir, cache: cacheCfg = {} }) {
     fs.writeFileSync(pointer, `${id}\n`);
   }
 
+  // The handle the extension read off x.com, saved on the current account.
+  function setHandle(h) {
+    const handle = String(h || '').trim().replace(/^@+/, '');
+    if (!/^\w{1,15}$/.test(handle)) return;
+    const { local } = get(current());
+    if (local.read().profile?.handle !== handle) local.update((d) => { d.profile = { ...d.profile, handle }; });
+  }
+
   // Stand-ins that always act on the current account's store/cache, so core needs no changes.
   const live = (kind) => new Proxy({}, {
     get(_, prop) {
@@ -50,7 +58,7 @@ function createAccounts({ dataDir, cache: cacheCfg = {} }) {
     },
   });
 
-  return { current, setCurrent, store: live('store'), cache: live('cache'), local: live('local') };
+  return { current, setCurrent, setHandle, store: live('store'), cache: live('cache'), local: live('local') };
 }
 
 module.exports = { createAccounts };

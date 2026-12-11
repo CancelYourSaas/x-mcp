@@ -70,3 +70,17 @@ test('the bridge reports the account the extension says is logged in', async () 
   ws.close();
   bridge.close();
 });
+
+test('the handle the extension reads off x.com is saved on the current account', async () => {
+  const a = createAccounts({ dataDir: tmp(), cache: { enabled: true } });
+  const bridge = await createExtensionBridge({ port: 0, onAccount: a.setCurrent, onProfile: a.setHandle });
+  const ws = new WebSocket(`ws://127.0.0.1:${bridge.port}`);
+  await new Promise((r) => ws.once('open', r));
+  ws.send(JSON.stringify({ type: 'hello', xUserId: '123' }));
+  ws.send(JSON.stringify({ type: 'profile_update', profile: { handle: '@Real_Name' } }));
+  ws.send(JSON.stringify({ type: 'profile_update', profile: { handle: '../evil' } }));
+  for (let i = 0; i < 50 && !a.local.read().profile.handle; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(a.local.read().profile.handle, 'Real_Name');
+  ws.close();
+  bridge.close();
+});

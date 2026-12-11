@@ -84,7 +84,7 @@ function remoteBridge(port) {
   };
 }
 
-function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {} } = {}) {
+function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {}, onProfile = () => {} } = {}) {
   const sockets = new Set();
   const pending = new Map();
   let rejected = null; // last extension origin turned away, so status can say why nothing connects
@@ -163,6 +163,10 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
       // The extension names the logged-in X user id on connect and when you switch accounts.
       if ((msg.type === 'hello' || msg.type === 'account') && msg.xUserId) {
         try { onAccount(String(msg.xUserId)); } catch (err) { console.error(`x-mcp account switch failed: ${err.message}`); }
+      }
+      // The extension reads your handle off x.com and pushes it; remember it so x_status and own-profile reads need no extra scrape.
+      if (msg.type === 'profile_update' && msg.profile?.handle) {
+        try { onProfile(String(msg.profile.handle)); } catch (err) { console.error(`x-mcp profile update failed: ${err.message}`); }
       }
       const wait = msg.id && pending.get(msg.id);
       if (!wait) return;
