@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const { setup, cand, hoursAgo } = require('./helpers/env');
 
-const COMM = '1493446837214187523';
+const COMM = '4444444444444444444';
 const live = (id, o = {}) => ({ url: `https://x.com/u${id}/status/${id}`, author: `@u${id}`, text: `fresh ${id}`, metrics: { likes: 5, replies: 0, reposts: 0, postedAt: hoursAgo(1) }, ...o });
 const scrapes = (t) => t.fake.requests.filter((r) => r.path === '/api/scrape/live');
 const ON = { cache: { ttlMinutes: 15 } };

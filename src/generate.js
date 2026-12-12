@@ -1,6 +1,6 @@
 'use strict';
 
-// Post generation through the Claude Code CLI, invoked like xgorithm/server/claude-cli.js:
+// Post generation through the Claude Code CLI:
 // prompt on stdin, system prompt attached with '=', no tools/settings/MCP/session, empty temp cwd.
 const { execFile, execFileSync } = require('child_process');
 const fs = require('fs');
@@ -12,14 +12,14 @@ const { addDays, localDay } = require('./time');
 const MAX_DAYS = 30;
 const MAX_PER_DAY = 5;
 
-// The child gets only what it needs to run and authenticate; never XGORITHM_* credentials.
-const CHILD_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TMPDIR|TERM|XDG_.*|SSL_CERT_.*|NODE_EXTRA_CA_CERTS|HTTPS?_PROXY|NO_PROXY|CLAUDE.*|ANTHROPIC.*|X_MCP_.*)$/i;
+// The child gets only what it needs to run and authenticate; never X_MCP_DASHBOARD_* credentials.
+const CHILD_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TMPDIR|TERM|XDG_.*|SSL_CERT_.*|NODE_EXTRA_CA_CERTS|HTTPS?_PROXY|NO_PROXY|CLAUDE.*|ANTHROPIC.*|X_MCP_(?!DASHBOARD_).*)$/i;
 function childEnv(env) {
   const merged = { ...process.env, ...env };
   return Object.fromEntries(Object.entries(merged).filter(([k]) => CHILD_ENV.test(k)));
 }
 
-const model = (env) => env.X_MCP_MODEL || env.XGORITHM_CLAUDE_MODEL || 'opus';
+const model = (env) => env.X_MCP_MODEL || 'opus';
 
 function resolveBin(env) {
   const bin = env.X_MCP_CLAUDE_BIN || 'claude';
@@ -78,7 +78,7 @@ function buildPrompt({ project, days, perDay, startDate, recent = [], style = {}
     '- No hashtags. No em dashes. Human, plain tone, first person, concrete (what was built, learned, or decided).',
     '- Each post under 280 characters. Do not repeat or closely paraphrase the recent posts.',
     '- Do not mention that you are an AI.',
-    style.voice ? `Write in this account's voice (from its xgorithm settings; the examples are the ground truth for tone):\n${style.voice}` : '',
+    style.voice ? `Write in this account's voice (from its settings; the examples are the ground truth for tone):\n${style.voice}` : '',
     style.tone ? `Tone: ${style.tone}` : '',
     style.postModes?.length ? `Vary the posts across these post modes: ${style.postModes.join(', ')}.` : '',
     `Output format: a JSON array of exactly ${total} objects {"day": <1..${days}>, "text": "<post>", "imageIdea": "<short idea for an attached image, or empty>"}, ${perDay} per day.`,

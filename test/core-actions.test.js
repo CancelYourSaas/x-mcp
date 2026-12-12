@@ -64,12 +64,12 @@ test('create_drafts rejects unknown projects, bad image paths and empty text bef
 test('generate_batch returns drafts only and feeds recent project posts to the model', async () => {
   const reply = JSON.stringify([{ day: 1, text: 'Wired up lead scoring today.', imageIdea: 'score table' }, { day: 2, text: 'Fixed a flaky scraper.', imageIdea: '' }]);
   const rec = path.join(require('os').tmpdir(), `xmcp-rec-${process.pid}.json`);
-  const t = await setup({ jobs: [{ id: 'old', type: 'post', status: 'done', text: 'Earlier leadreplies post about keywords' }] }, { X_MCP_FAKE_REPLY: reply, X_MCP_FAKE_RECORD: rec });
-  t.store.tagJob('old', 'leadreplies');
-  const r = await t.core.generateBatch({ project: 'leadreplies', days: 2, perDay: 1, startDate: '2026-10-05' });
+  const t = await setup({ jobs: [{ id: 'old', type: 'post', status: 'done', text: 'Earlier acme post about keywords' }] }, { X_MCP_FAKE_REPLY: reply, X_MCP_FAKE_RECORD: rec });
+  t.store.tagJob('old', 'acme');
+  const r = await t.core.generateBatch({ project: 'acme', days: 2, perDay: 1, startDate: '2026-10-05' });
   assert.equal(r.drafts.length, 2);
   assert.deepEqual(r.drafts.map((d) => d.date), ['2026-10-05', '2026-10-06']);
-  assert.match(JSON.parse(fs.readFileSync(rec, 'utf8')).stdin, /Earlier leadreplies post about keywords/);
+  assert.match(JSON.parse(fs.readFileSync(rec, 'utf8')).stdin, /Earlier acme post about keywords/);
   assert.equal(t.fake.mutating().length, 0);
   await assert.rejects(t.core.generateBatch({ project: 'nope', days: 1, perDay: 1 }), /unknown project/i);
   t.store.upsertProject({ name: 'blank', brief: '' });
@@ -81,7 +81,7 @@ test('generate_batch tone is generalTone + postTone, not the reply tone', async 
   const rec = path.join(require('os').tmpdir(), `xmcp-tone-${process.pid}.json`);
   const reply = JSON.stringify([{ day: 1, text: 'Wired up lead scoring today.', imageIdea: '' }]);
   const t = await setup({ settings: { communities: [], generalTone: 'GENTONE', replyStyleTone: 'REPLYTONE', postTone: 'POSTTONE' } }, { X_MCP_FAKE_REPLY: reply, X_MCP_FAKE_RECORD: rec });
-  await t.core.generateBatch({ project: 'leadreplies', days: 1, perDay: 1, startDate: '2026-10-05' });
+  await t.core.generateBatch({ project: 'acme', days: 1, perDay: 1, startDate: '2026-10-05' });
   const sys = JSON.parse(fs.readFileSync(rec, 'utf8')).argv.join('\n');
   assert.match(sys, /Tone: GENTONE POSTTONE/);
   assert.ok(!/REPLYTONE/.test(sys));
@@ -218,9 +218,9 @@ test('post_all_queued: preview lists everything, confirm sends all', async () =>
 test('post_all_queued: one violating text blocks the whole batch; empty queue is a no-op', async () => {
   const t = await setup({ jobs: [
     { id: 'a', type: 'post', status: 'queued', text: 'Fine post' },
-    { id: 'b', type: 'post', status: 'queued', text: 'xg-ab12 leftover' },
+    { id: 'b', type: 'post', status: 'queued', text: 'xm-ab12 leftover' },
   ] });
-  await assert.rejects(t.core.postAllQueued({ confirm: true, ids: ['a', 'b'] }), /b.*not publishable|not publishable.*xg-ab12/s);
+  await assert.rejects(t.core.postAllQueued({ confirm: true, ids: ['a', 'b'] }), /b.*not publishable|not publishable.*xm-ab12/s);
   assert.equal(t.fake.mutating().length, 0);
   const e = await setup();
   const r = await e.core.postAllQueued({ confirm: true });
@@ -241,4 +241,13 @@ test('reschedule moves a queued job to the given time; remove_from_queue unsched
   assert.equal(t.fake.state.jobs[0].status, 'draft');
   await assert.rejects(t.core.reschedule({ jobId: 'a', at: '2020-01-01 10:00' }), /in the past/);
   await t.close();
+});
+
+test('x_status still reports the extension when dashboard is down', async () => {
+  const { createCore } = require('../src/core');
+  const client = { url: 'http://127.0.0.1:1', me: async () => { throw new Error('cannot reach dashboard'); } };
+  const core = createCore({ client, store: {}, extension: { connected: async () => true } });
+  assert.deepEqual(await core.xStatus(), { directExtension: 'connected', dashboard: 'not running (optional, only the dashboard tools need it): cannot reach dashboard', server: 'http://127.0.0.1:1' });
+  const off = createCore({ client, store: {}, extension: { connected: async () => false } });
+  assert.match((await off.xStatus()).directExtension, /Load unpacked, paste the folder path .*extension/);
 });

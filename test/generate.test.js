@@ -7,7 +7,7 @@ const path = require('path');
 const { generateBatch, parseDrafts, runClaude } = require('../src/generate');
 
 const FAKE = path.join(__dirname, 'helpers', 'fake-claude.js');
-const project = { name: 'leadreplies', brief: 'Reddit lead generation for small SaaS founders.', url: 'https://lr.example', waitlistUrl: '', launchStatus: 'pre-launch' };
+const project = { name: 'acme', brief: 'Reddit lead generation for small SaaS founders.', url: 'https://lr.example', waitlistUrl: '', launchStatus: 'pre-launch' };
 
 function env(extra = {}) {
   const rec = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-gen-')), 'rec.json');
@@ -34,13 +34,13 @@ test('calls the claude CLI with the isolated flag set, prompt on stdin, opus by 
   assert.match(rec.stdin, /2026-10-05/);
 });
 
-test('model comes from X_MCP_MODEL, then XGORITHM_CLAUDE_MODEL', async () => {
-  let e = env({ X_MCP_MODEL: 'haiku', XGORITHM_CLAUDE_MODEL: 'sonnet' });
+test('model comes from X_MCP_MODEL, default opus', async () => {
+  let e = env({ X_MCP_MODEL: 'haiku' });
   await runClaude({ system: 's', user: 'u', env: e.env });
   assert.equal(e.read().argv[e.read().argv.indexOf('--model') + 1], 'haiku');
-  e = env({ XGORITHM_CLAUDE_MODEL: 'sonnet' });
+  e = env();
   await runClaude({ system: 's', user: 'u', env: e.env });
-  assert.equal(e.read().argv[e.read().argv.indexOf('--model') + 1], 'sonnet');
+  assert.equal(e.read().argv[e.read().argv.indexOf('--model') + 1], 'opus');
 });
 
 test('runs in an empty temp cwd outside the project', async () => {
@@ -60,7 +60,7 @@ test('system prompt carries the honesty rules', async () => {
   for (const re of [/never claim users, revenue, a launch/i, /no invented numbers/i, /no hashtags/i, /no em dashes/i, /JSON array/i]) assert.match(system, re);
 });
 
-test('system prompt follows the account voice and post modes from xgorithm settings', () => {
+test('system prompt follows the account voice and post modes from dashboard settings', () => {
   const { buildPrompt } = require('../src/generate');
   const style = { voice: 'About the writer: warm, wry indie founder.', postModes: ['builder-log', 'question'], tone: 'Friendly builder, no hype.' };
   const { system } = buildPrompt({ project, days: 1, perDay: 1, startDate: '2026-10-05', recent: [], style });

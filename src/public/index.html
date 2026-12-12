@@ -398,7 +398,7 @@ async function renderGraphs() {
     items: projNames.map((n) => ({ label: n.length > 10 ? `${n.slice(0, 9)}.` : n, value: s.perProject[n], color: colorOf(n) })) });
   const eng = barChart({ title: 'Engagement per sent post (likes + 2*replies + 3*reposts)', color: 'var(--p2)', labelEvery: Math.max(1, Math.ceil(s.engagement.length / 8)),
     note: 'No engagement metrics scraped yet.', items: s.engagement.map((e) => ({ label: e.at.slice(5, 10), value: e.score, color: colorOf(e.project) })) });
-  const hours = barChart({ title: "Best hours (today's activity from xgorithm)", color: 'var(--p4)', labelEvery: 3, note: 'No activity recorded today.',
+  const hours = barChart({ title: "Best hours (today's activity)", color: 'var(--p4)', labelEvery: 3, note: 'No activity recorded today.',
     items: (s.hourly || []).map((x) => ({ label: `${x.hour}h`, value: (x.posts || 0) + (x.replies || 0) })) });
   $('#graphs-body').replaceChildren(perDay, perProj, eng, hours);
 }

@@ -10,7 +10,7 @@ test('words like "tested" stay allowed', () => {
   assert.equal(checkText('We tested three layouts and kept one.').ok, true);
 });
 test('test markers are rejected with a clear message', () => {
-  for (const bad of ['this is a test post', 'Testing 123', 'please ignore', 'dry run', 'e2e check', 'lorem ipsum', 'run xg-ab12', 'stamp 202610011230']) {
+  for (const bad of ['this is a test post', 'Testing 123', 'please ignore', 'dry run', 'e2e check', 'lorem ipsum', 'run xm-ab12', 'stamp 202610011230']) {
     const r = checkText(bad);
     assert.equal(r.ok, false, bad);
     assert.match(r.error, /not publishable/);

@@ -6,9 +6,9 @@ const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
 const { createMcpServer } = require('../src/mcp');
 const { setup, cand, hoursAgo } = require('./helpers/env');
 
-async function connect(seed, env) {
+async function connect(seed, env, mcpOpts) {
   const t = await setup(seed, env);
-  const server = createMcpServer(t.core);
+  const server = createMcpServer(t.core, mcpOpts);
   const client = new Client({ name: 'test', version: '0' });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -29,7 +29,7 @@ const EXPECTED = [
   'my_latest_posts', 'post', 'reply', 'quote', 'post_thread', 'follow', 'unfollow', 'delete_post', 'update_bio', 'update_avatar', 'join_community', 'followers', 'reload_extension',
   'sources', 'source_posts', 'add_source', 'remove_source', 'settings', 'update_settings',
   'writing_rules', 'communities', 'add_community', 'remove_community', 'discover_communities', 'cache_stats', 'clear_cache', 'search_posts', 'my_replies',
-  'x_status', 'x_login',
+  'x_status', 'repost', 'like', 'my_following', 'my_communities',
 ].sort();
 
 test('exposes exactly the documented tools with descriptions', async () => {
@@ -38,7 +38,7 @@ test('exposes exactly the documented tools with descriptions', async () => {
   assert.deepEqual(tools.map((t) => t.name).sort(), EXPECTED);
   for (const t of tools) assert.ok(t.description.length > 20, t.name);
   const reads = tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort();
-  assert.deepEqual(reads, ['cache_stats', 'calendar', 'communities', 'followers', 'harvest_status', 'my_latest_posts', 'my_replies', 'projects', 'queue', 'reply_opportunities', 'search_posts', 'settings', 'source_posts', 'sources', 'stats', 'top_posts', 'writing_rules', 'x_status']);
+  assert.deepEqual(reads, ['cache_stats', 'calendar', 'communities', 'followers', 'harvest_status', 'my_following', 'my_latest_posts', 'my_replies', 'projects', 'queue', 'reply_opportunities', 'search_posts', 'settings', 'source_posts', 'sources', 'stats', 'top_posts', 'writing_rules', 'x_status']);
   await m.close();
 });
 
@@ -204,12 +204,13 @@ test('writing_rules with no settings or voice returns empty strings', async () =
   await m.close();
 });
 
-test('rules.md is attached to previews and writing_rules, and read fresh each call', async () => {
+test('rules are attached to previews and writing_rules, read fresh each call; the data dir rules.md wins over the package one', async () => {
   const fs = require('fs');
-  const file = require('path').join(__dirname, '..', 'rules.md');
-  const orig = fs.readFileSync(file, 'utf8');
-  const t = await connect();
+  const file = require('path').join(require('os').tmpdir(), `xmcp-rules-${process.pid}.md`);
+  const t = await connect(undefined, undefined, { rulesFile: file });
   try {
+    const pkg = fs.readFileSync(require('path').join(__dirname, '..', 'rules.md'), 'utf8').trim();
+    assert.equal((await t.call('writing_rules', { kind: 'post' })).data.customRules, pkg, 'no user file: the packaged rules');
     fs.writeFileSync(file, 'RULE-ONE');
     const p = await t.call('follow', { handle: 'someone' });
     assert.equal(p.data.status, 'preview');
@@ -218,7 +219,20 @@ test('rules.md is attached to previews and writing_rules, and read fresh each ca
     assert.equal((await t.call('writing_rules', { kind: 'post' })).data.customRules, 'RULE-TWO');
     assert.equal((await t.call('queue')).data.customRules, undefined);
   } finally {
-    fs.writeFileSync(file, orig);
+    fs.rmSync(file, { force: true });
     await t.close();
+  }
+});
+
+test('the MCP server reports the package.json version', async () => {
+  const m = await connect();
+  assert.equal(m.client.getServerVersion().version, require('../package.json').version);
+  await m.close();
+});
+
+test('the extension marks early rejections as never clicked, so a never-sent job is not left unconfirmed', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'extension', 'background.js'), 'utf8');
+  for (const error of ['Kill switch enabled', 'Instruction not approved', 'Daily post cap reached', 'Daily reply cap reached']) {
+    assert.ok(src.includes(`error: '${error}', result: { attemptedClick: false, submitted: false }`), error);
   }
 });

@@ -1,8 +1,7 @@
 'use strict';
 
-// Copied from xgorithm server/content-guard.js: nothing that reads like a test may be
-// published on a real account. Words like "tested" stay allowed.
-const TEST_MARKERS = /\b(test|testing|please ignore|automated (check|test)|dry run|e2e|lorem)\b|xg-[a-z]|\d{12,}/i;
+// Nothing that reads like a test may be published on a real account. Words like "tested" stay allowed.
+const TEST_MARKERS = /\b(test|testing|please ignore|automated (check|test)|dry run|e2e|lorem)\b|xm-[a-z]|\d{12,}/i;
 const MAX_LEN = 280;
 
 function checkText(text, { longForm = false } = {}) {

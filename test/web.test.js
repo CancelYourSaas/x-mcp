@@ -59,10 +59,10 @@ test('GET /api/calendar groups by day; /api/queue and /api/stats work', async ()
 test('projects: list and edit', async () => {
   const w = await boot();
   assert.equal((await w.api('GET', '/api/projects')).data.projects.length, 3);
-  const r = await w.api('PUT', '/api/projects', { name: 'leadreplies', brief: 'edited', url: 'https://lr.example', waitlistUrl: 'https://lr.example/w', launchStatus: 'waitlist' });
+  const r = await w.api('PUT', '/api/projects', { name: 'acme', brief: 'edited', url: 'https://lr.example', waitlistUrl: 'https://lr.example/w', launchStatus: 'waitlist' });
   assert.equal(r.status, 200);
   const list = (await w.api('GET', '/api/projects')).data.projects;
-  assert.equal(list.find((p) => p.name === 'leadreplies').launchStatus, 'waitlist');
+  assert.equal(list.find((p) => p.name === 'acme').launchStatus, 'waitlist');
   assert.equal((await w.api('PUT', '/api/projects', { brief: 'no name' })).status, 400);
   await w.close();
 });
@@ -109,7 +109,7 @@ test('reschedule and unschedule routes', async () => {
   await w.close();
 });
 
-test('xgorithm failures surface as 502 with the message', async () => {
+test('dashboard failures surface as 502 with the message', async () => {
   const w = await boot();
   w.fake.state.failPath = '/api/scheduled';
   const r = await w.api('GET', '/api/queue');
@@ -132,11 +132,6 @@ test('rejects foreign Host headers (DNS rebinding) and cross-origin writes', asy
   assert.equal(await raw({ host: `127.0.0.1:${w.port}`, 'content-type': 'text/plain' }, 'POST', '/api/schedule', body), 415);
   assert.equal(w.fake.mutating().length, 0);
   await w.close();
-});
-
-test('refuses to listen on 3920-3951', async () => {
-  const { startWeb } = require('../src/web');
-  await assert.rejects(startWeb({ core: {}, port: 3930 }), /3920-3951/);
 });
 
 test('unknown routes 404, oversize bodies 413', async () => {

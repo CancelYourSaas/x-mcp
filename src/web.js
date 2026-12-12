@@ -80,28 +80,28 @@ function createWebServer(core) {
 }
 
 async function startWeb({ core, port }) {
-  if (port >= 3920 && port <= 3951) throw new Error('web port must not be in 3920-3951');
   const server = createWebServer(core);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return server;
 }
 
-module.exports = { createWebServer, startWeb };
+async function main() {
+  const { loadConfig } = require('./config');
+  const { createCore } = require('./core');
+  const { createExtensionBridge } = require('./bridge');
+  const cfg = loadConfig();
+  const accounts = require('./accounts').createAccounts(cfg);
+  const extension = await createExtensionBridge({ onAccount: accounts.setCurrent, onProfile: accounts.setHandle }).catch((err) => {
+    console.error(`x-mcp extension bridge did not start: ${err.message}`);
+    return null;
+  });
+  const core = createCore({ client: require('./local').createBackend(cfg, { accounts, extension }), store: accounts.store, cache: accounts.cache, extension, env: cfg.env });
+  await startWeb({ core, port: cfg.port });
+  console.log(`x-mcp web UI: http://127.0.0.1:${cfg.port}  (backend: ${cfg.backend})`);
+}
+
+module.exports = { createWebServer, startWeb, main };
 
 if (require.main === module) {
-  (async () => {
-    const { loadConfig } = require('./config');
-    const { XgorithmClient } = require('./client');
-    const { createStore } = require('./store');
-    const { createCore } = require('./core');
-    const { createExtensionBridge } = require('./bridge');
-    const cfg = loadConfig();
-    const extension = await createExtensionBridge().catch((err) => {
-      console.error(`x-mcp extension bridge did not start: ${err.message}`);
-      return null;
-    });
-    const core = createCore({ client: new XgorithmClient(cfg), store: createStore(cfg.dataDir), extension, env: cfg.env });
-    await startWeb({ core, port: cfg.port });
-    console.log(`x-mcp web UI: http://127.0.0.1:${cfg.port}  (xgorithm: ${cfg.url})`);
-  })().catch((err) => { console.error(err.message); process.exit(1); });
+  main().catch((err) => { console.error(err.message); process.exit(1); });
 }

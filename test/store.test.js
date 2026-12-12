@@ -8,26 +8,24 @@ const { createStore } = require('../src/store');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-store-'));
 
-test('first load seeds the three projects without inventing claims', () => {
+test('a first load starts with no projects', () => {
   const dir = tmp();
   const store = createStore(dir);
-  const names = store.projects().map((p) => p.name);
-  assert.deepEqual(names, ['leadreplies', 'PassiveRanker', 'x-mcp']);
-  for (const p of store.projects()) assert.equal(p.launchStatus, 'pre-launch');
-  assert.match(store.getProject('leadreplies').brief, /Reddit/);
+  assert.deepEqual(store.projects(), []);
   assert.ok(fs.existsSync(path.join(dir, 'store.json')));
 });
 
 test('upsert is case-insensitive on name and persists', () => {
   const dir = tmp();
   const store = createStore(dir);
-  store.upsertProject({ name: 'LEADREPLIES', brief: 'new brief', launchStatus: 'beta' });
+  store.upsertProject({ name: 'acme', brief: 'old brief', launchStatus: 'pre-launch' });
+  store.upsertProject({ name: 'ACME', brief: 'new brief', launchStatus: 'beta' });
   const again = createStore(dir);
-  const p = again.getProject('leadreplies');
+  const p = again.getProject('acme');
   assert.equal(p.brief, 'new brief');
   assert.equal(p.launchStatus, 'beta');
-  assert.equal(p.name, 'leadreplies', 'keeps the original name casing');
-  assert.equal(again.projects().length, 3);
+  assert.equal(p.name, 'acme', 'keeps the original name casing');
+  assert.equal(again.projects().length, 1);
 });
 
 test('upsert creates new projects and requires a name', () => {

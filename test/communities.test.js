@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setup, cand } = require('./helpers/env');
 
-const A = { id: '1493446837214187523', label: 'Build in public', url: 'https://x.com/i/communities/1493446837214187523' };
+const A = { id: '4444444444444444444', label: 'Build in public', url: 'https://x.com/i/communities/4444444444444444444' };
 const B = { id: '1111111111111111111', label: 'Indie Hackers', url: 'https://x.com/i/communities/1111111111111111111' };
 const puts = (t) => t.fake.requests.filter((r) => r.method === 'PUT');
 
@@ -39,7 +39,7 @@ test('add_community takes the label from a discovered suggestion when none is gi
 
 test('add_community rejects bad input and duplicates without writing', async () => {
   const t = await setup({ settings: { communities: [A] } });
-  for (const bad of ['https://x.com/someone', '123', 'https://evil.com/i/communities/1493446837214187523', '']) {
+  for (const bad of ['https://x.com/someone', '123', 'https://evil.com/i/communities/4444444444444444444', '']) {
     await assert.rejects(t.core.addCommunity({ url: bad }), /community/i, bad);
   }
   await assert.rejects(t.core.addCommunity({ id: '3333333333333333333', label: 'build IN public' }), /already.*Build in public/i);

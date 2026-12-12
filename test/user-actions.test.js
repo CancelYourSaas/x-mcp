@@ -5,7 +5,7 @@ const path = require('path');
 const { setup } = require('./helpers/env');
 
 const HINT = /call again with confirm:true/;
-const COMM = '1493446837214187523';
+const COMM = '4444444444444444444';
 const URL1 = 'https://x.com/someone/status/123456';
 const calls = (t, suffix) => t.fake.requests.filter((r) => r.method === 'POST' && r.path.endsWith(suffix));
 const jobPosts = (t) => t.fake.requests.filter((r) => r.method === 'POST' && r.path === '/api/jobs');
@@ -21,7 +21,7 @@ const ACTIONS = (t) => [
   ['follow', { handle: '@someone' }],
   ['unfollow', { handle: 'someone' }],
   ['deletePost', { tweetUrl: URL1 }],
-  ['updateBio', { bio: 'Building xgorithm.' }],
+  ['updateBio', { bio: 'Building dashboard.' }],
   ['updateAvatar', { image: t.imgPath }],
   ['joinCommunity', { community: COMM }],
 ];
@@ -181,8 +181,8 @@ test('delete_post / update_bio / update_avatar: confirm calls the extension acti
   assert.deepEqual(b.deleted, [URL1, URL2]);
   await assert.rejects(t.core.deletePost({}), /1-50/);
   await assert.rejects(t.core.deletePost({ tweetUrl: 'https://example.com/x' }), /tweetUrl/);
-  await t.core.updateBio({ bio: '  Building xgorithm.  ', confirm: true });
-  assert.deepEqual(calls(t, '/api/actions/update_bio')[0].body, { bio: 'Building xgorithm.' });
+  await t.core.updateBio({ bio: '  Building dashboard.  ', confirm: true });
+  assert.deepEqual(calls(t, '/api/actions/update_bio')[0].body, { bio: 'Building dashboard.' });
   await assert.rejects(t.core.updateBio({ bio: 'x'.repeat(161) }), /160/);
   await t.core.updateBio({ name: ' Jill Builds ', confirm: true });
   assert.deepEqual(calls(t, '/api/actions/update_bio')[1].body, { name: 'Jill Builds' });

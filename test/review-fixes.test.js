@@ -72,15 +72,15 @@ test('send_now only for draft|queued|error; replies need a target', async () => 
 });
 
 // 5. minimal child env
-test('claude child does not receive xgorithm credentials', async () => {
+test('claude child does not receive dashboard credentials', async () => {
   const rec = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xmcp-env-')), 'r.json');
   const saved = { ...process.env };
-  process.env.XGORITHM_PASSWORD = 'secret'; process.env.XGORITHM_EMAIL = 'me@example.com'; process.env.ANTHROPIC_API_KEY = 'sk-keep';
+  process.env.X_MCP_DASHBOARD_PASSWORD = 'secret'; process.env.X_MCP_DASHBOARD_EMAIL = 'me@example.com'; process.env.ANTHROPIC_API_KEY = 'sk-keep';
   try {
-    await runClaude({ system: 's', user: 'u', env: { X_MCP_CLAUDE_BIN: path.join(__dirname, 'helpers', 'fake-claude.js'), X_MCP_FAKE_RECORD: rec, XGORITHM_PASSWORD: 'secret2' } });
+    await runClaude({ system: 's', user: 'u', env: { X_MCP_CLAUDE_BIN: path.join(__dirname, 'helpers', 'fake-claude.js'), X_MCP_FAKE_RECORD: rec, X_MCP_DASHBOARD_PASSWORD: 'secret2' } });
   } finally { process.env = saved; }
   const keys = JSON.parse(fs.readFileSync(rec, 'utf8')).envKeys;
-  assert.ok(!keys.some((k) => k.startsWith('XGORITHM_')), 'no XGORITHM_* vars');
+  assert.ok(!keys.some((k) => k.startsWith('X_MCP_DASHBOARD_')), 'no X_MCP_DASHBOARD_* vars');
   assert.ok(keys.includes('PATH') && keys.includes('HOME'));
   assert.ok(keys.includes('ANTHROPIC_API_KEY'), 'claude auth vars pass through');
 });

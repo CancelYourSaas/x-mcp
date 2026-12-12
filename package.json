@@ -1,21 +1,55 @@
 {
-  "name": "x-mcp",
-  "version": "0.1.0",
+  "name": "@cancelyoursaas/x-mcp",
+  "version": "0.1.4",
+  "mcpName": "io.github.CancelYourSaas/x-mcp",
+  "description": "Claude MCP server for X (Twitter): find top posts and reply opportunities, draft, schedule and post, through a small Chrome extension that acts in your own logged-in browser.",
   "main": "src/mcp.js",
+  "bin": {
+    "x-mcp": "src/mcp.js",
+    "x-mcp-web": "src/web.js"
+  },
+  "files": [
+    "src/*.js",
+    "src/public/",
+    "extension/",
+    "!**/.omc",
+    "rules.md",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "start": "node src/web.js",
     "mcp": "node src/mcp.js",
     "test": "node --test test/*.test.js"
   },
-  "author": "",
-  "license": "ISC",
-  "description": "Claude MCP, tools, and a lightweight Chrome extension that performs actions on X",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "x",
+    "twitter",
+    "chrome-extension",
+    "social-media",
+    "scheduling"
+  ],
+  "author": "CancelYourSaaS",
+  "license": "MIT",
+  "homepage": "https://cancelyoursaas.com/mcp/x-mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CancelYourSaas/x-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CancelYourSaas/x-mcp/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.31.0",
     "ws": "^8.22.0",
     "zod": "^4.6.5"
   },
-  "private": true,
   "engines": {
     "node": ">=20"
   }

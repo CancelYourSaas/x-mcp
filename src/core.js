@@ -12,27 +12,31 @@ const { topPosts, replyOpportunities, searchPosts, gnorm, sameGroup, tweetKey, O
 const { createCache } = require('./cache');
 const { buildCalendar, buildStats } = require('./calendar');
 const { generateBatch } = require('./generate');
+const { notConnected, rejectedHint } = require('./bridge');
 
 const CONFIRM = 'Nothing was sent. To proceed, call again with confirm:true.';
 const MAX_POSTS_PER_CALL = 50;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
-const BEST_SLOT = 'best-hour slot (xgorithm picks)';
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024; // the extension's cap per file
+const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
+const BEST_SLOT = 'best-hour slot (next free slot in your post window)';
 
-function readImage(imagePath) {
+// Images up to 5 MB; videos (mp4/mov/webm) up to 15 MB unless images only.
+function readImage(imagePath, { video = false } = {}) {
   const mime = MIME[path.extname(imagePath).toLowerCase()];
-  if (!mime) throw new Error(`image ${imagePath}: must be a png, jpg, gif or webp file`);
+  if (!mime || (!video && mime.startsWith('video/'))) throw new Error(`image ${imagePath}: must be a png, jpg, gif or webp file${video ? ' (or an mp4, mov or webm video)' : ''}`);
   let bytes;
   try {
     bytes = fs.readFileSync(imagePath);
   } catch {
     throw new Error(`image not found or unreadable: ${imagePath}`);
   }
-  if (bytes.length > MAX_IMAGE_BYTES) throw new Error(`image ${imagePath} is over 5 MB`);
+  const isVideo = mime.startsWith('video/');
+  if (bytes.length > (isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) throw new Error(`${isVideo ? 'video' : 'image'} ${imagePath} is over ${isVideo ? 15 : 5} MB`);
   return `data:${mime};base64,${bytes.toString('base64')}`;
 }
 
-function createCore({ client, store, cache = createCache({ enabled: false }), extension = null, env = process.env, now = () => new Date(), envPath = path.join(__dirname, '..', '.env') }) {
+function createCore({ client, store, cache = createCache({ enabled: false }), extension = null, env = process.env, now = () => new Date() }) {
   async function direct() {
     if (!extension?.connected) return false;
     return !!(await extension.connected());
@@ -59,13 +63,13 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (job.type === 'reply' && !job.tweetUrl) throw new Error(`reply ${job.id} has no target tweet`);
   }
 
-  // Everything we already replied to: the local ledger plus reply jobs xgorithm has queued, sending or done.
+  // Everything we already replied to: the local ledger plus reply jobs the dashboard has queued, sending or done.
   async function sentReplies() {
     const ledger = store.replies();
     const known = new Set(ledger.map((r) => r.jobId).filter(Boolean));
     const { items } = await client.jobs();
     const fromJobs = items
-      .filter((j) => j.type === 'reply' && ['queued', 'sending', 'done'].includes(j.status) && !known.has(j.id))
+      .filter((j) => j.type === 'reply' && ['queued', 'sending', 'done', 'unconfirmed'].includes(j.status) && !known.has(j.id))
       .map((j) => ({ tweetId: tweetKey(j.tweetUrl), tweetUrl: j.tweetUrl, text: j.text, jobId: j.id, at: j.sentAt || j.updatedAt || null, status: j.status }));
     return [...ledger, ...fromJobs];
   }
@@ -126,13 +130,15 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     return [(await client.uploadMedia(dataUrl)).url];
   }
 
+  // The local backend sends synchronously (done + url); the dashboard backend only accepts the job (sending).
+  const sentStatus = (r, fallback = 'sending') => (r?.item?.status === 'done' ? { status: 'sent', url: r.item.publishedUrl || null } : { status: fallback });
   const statusId = (url) => String(url || '').match(/status\/(\d+)/)?.[1] || null;
-  const whyFailed = (err) => String(err.message || err).replace(/^xgorithm \w+ \S+ failed \(\d+\): /, '');
+  const whyFailed = (err) => String(err.message || err).replace(/^dashboard \w+ \S+ failed \(\d+\): /, '');
 
   const communityList = (cfg) => (cfg.communities || []).map((c) => ({ label: c.label, id: c.id, url: c.url, active: true }));
   const failure = (err) => `live scrape failed (${err.status || 'error'}): ${whyFailed(err)}`;
 
-  // The cache key of a community: its id when it is configured in xgorithm, else the normalised name.
+  // The cache key of a community: its id when it is configured in the dashboard, else the normalised name.
   async function resolveTarget(group) {
     try { // "buildinpublic" -> the configured label "Build in public"
       const hit = ((await client.settings()).communities || []).find((c) => gnorm(c.label) === gnorm(group) || c.id === group);
@@ -193,10 +199,13 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     return url;
   }
 
+  // Up to 4 images, or exactly one video (X does not mix them).
   function loadImages(images) {
     const list = images || [];
     if (list.length > MAX_IMAGES) throw new Error(`at most ${MAX_IMAGES} images per post (got ${list.length})`);
-    return list.map((p) => ({ path: p, dataUrl: readImage(p) }));
+    const out = list.map((p) => ({ path: p, dataUrl: readImage(p, { video: true }) }));
+    if (out.some((m) => m.dataUrl.startsWith('data:video/')) && out.length > 1) throw new Error('a post takes one video, or up to 4 images, not both');
+    return out;
   }
 
   // Creates a draft and checks the server stored exactly what was asked (an old server ignored
@@ -205,7 +214,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   async function createVerified({ type = 'post', text, texts, tweetUrl, mediaUrls }) {
     const { item } = await client.createJob({ type, text, texts, tweetUrl, mediaUrls });
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    // how xgorithm stores each kind: a thread is a post with texts, a quote a post with mode source-quote
+    // how the dashboard stores each kind: a thread is a post with texts, a quote a post with mode source-quote
     const storedType = type === 'reply' ? 'reply' : 'post';
     const problems = [];
     if (item?.type !== storedType) problems.push(`type ${item?.type} instead of ${storedType}`);
@@ -217,7 +226,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (problems.length) {
       let skipped = 'skipped';
       try { await client.skip(item.id); } catch (err) { skipped = `COULD NOT BE SKIPPED (${err.message}); delete or skip it by hand`; }
-      throw new Error(`xgorithm created draft ${item?.id} that does not match the request (${problems.join('; ')}), so it was ${skipped} and nothing was sent. The server does not support ${type} jobs yet (or changed the content): update xgorithm.`);
+      throw new Error(`the dashboard created draft ${item?.id} that does not match the request (${problems.join('; ')}), so it was ${skipped} and nothing was sent. The server does not support ${type} jobs yet (or changed the content): update the dashboard.`);
     }
     return item;
   }
@@ -261,7 +270,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       return { ...summary, at: null, status: 'draft', published: false, jobId: item.id, next: 'Review it in the dashboard (Sources tab) and approve it there, or call send_now {jobId} to publish it now.' };
     }
     if (!confirm) return { status: 'preview', ...summary, instruction: `${CONFIRM} This will publish the ${what} ${where} on X.` };
-    if ((await direct()) && !comm && !when && kind !== 'thread') {
+    if (!client.local && (await direct()) && !comm && !when && kind !== 'thread') {
       const result = await extension.dispatch({ type: kind, text: parts[0], tweetUrl, mediaUrls: imgs.map((i) => i.dataUrl) });
       if (kind === 'reply') recordReply(tweetUrl, parts[0], null);
       return { ...summary, status: 'sent', via: 'x-mcp-extension', result };
@@ -269,15 +278,17 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     const mediaUrls = [];
     for (const i of imgs) mediaUrls.push((await client.uploadMedia(i.dataUrl)).url);
     const item = await createVerified({ type: kind, text: parts[0], texts, tweetUrl, mediaUrls });
+    let sent;
     try {
-      if (comm) await client.sendToCommunity(item.id, comm.id);
+      if (comm) sent = await client.sendToCommunity(item.id, comm.id);
       else if (when) await client.queueJob(item.id, { scheduledFor: when });
-      else await client.sendNow(item.id);
+      else sent = await client.sendNow(item.id);
     } catch (err) {
+      if (/unconfirmed/.test(err.message)) throw err; // may be live: never suggest a resend
       throw new Error(`draft ${item.id} was created but not sent: ${err.message}. Retry with send_now {jobId} instead of repeating this call.`);
     }
     if (kind === 'reply') recordReply(tweetUrl, parts[0], item.id);
-    return { ...summary, status: when ? 'scheduled' : 'sending', jobId: item.id };
+    return { ...summary, ...sentStatus(sent, when ? 'scheduled' : 'sending'), jobId: item.id };
   }
 
   async function followAction(handle, follow, confirm) {
@@ -289,6 +300,15 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       ? await extension.dispatch({ type: 'follow', handle: h, follow })
       : await client.follow(h, follow);
     return { status: 'done', handle: `@${r.handle || h}`, following: r.following, changed: r.changed };
+  }
+
+  async function toggleAction(type, tweetUrl, on, confirm) {
+    const url = statusUrl(tweetUrl);
+    const verb = { repost: on ? 'repost' : 'undo the repost of', like: on ? 'like' : 'unlike' }[type];
+    if (!confirm) return { status: 'preview', tweetUrl: url, action: verb, instruction: `${CONFIRM} This will ${verb} ${url} on your real X account.` };
+    if (!(await direct())) throw new Error(notConnected());
+    const r = await extension.dispatch({ type, tweetUrl: url, on });
+    return { status: 'done', ...r };
   }
 
   // The account's tone settings, voice summary and samples, plus fixed writing rules, for text Claude writes itself.
@@ -329,7 +349,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   const isBool = (v) => typeof v === 'boolean';
   const isTone = (v) => typeof v === 'string' && v.length <= 600;
   const isTime = (v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
-  // writable xgorithm settings: check, and whether changing it affects what gets published (needs confirm)
+  // writable dashboard settings: check, and whether changing it affects what gets published (needs confirm)
   const SETTING_RULES = {
     postsPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
     repliesPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
@@ -346,6 +366,9 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     communityHarvestTimesPerDay: { ok: isInt(1, 2), hint: '1 or 2' },
     communityHarvestPages: { ok: isInt(1, 3), hint: 'an integer 1-3' },
     autoSuggestReplies: { ok: isBool, hint: 'true or false' },
+    about: { ok: isTone, hint: 'text up to 600 characters (who you are, for writing_rules and drafts)' },
+    voiceBrief: { ok: isTone, hint: 'text up to 600 characters (how you write)' },
+    samples: { ok: (v) => Array.isArray(v) && v.length <= 12 && v.every((x) => typeof x === 'string' && x.length <= 600), hint: 'up to 12 example posts (strings); empty = your latest scraped posts' },
   };
   const SETTING_KEYS = Object.keys(SETTING_RULES);
 
@@ -358,7 +381,25 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
 
   // ---------- account: which dashboard account x-mcp acts as ----------
   async function xStatus() {
-    const [me, cfg, q] = await Promise.all([client.me(), client.settings().catch(() => ({})), client.scheduled({ status: 'active' }).catch(() => ({ items: [] }))]);
+    const directExtension = (await direct()) ? 'connected' : notConnected({ help: false }) + rejectedHint(await extension?.rejected?.());
+    if (client.local) {
+      const [me, cfg, q] = await Promise.all([client.me(), client.settings(), client.scheduled({ status: 'active' })]);
+      return {
+        backend: 'local (x-mcp stores drafts, queue, calendar and scrapes itself; X actions run through the extension)',
+        xHandle: me.profile?.handle || null,
+        directExtension,
+        automation: cfg.enabled ? 'on: due queued posts are sent while x-mcp runs' : 'off: queued posts wait',
+        today: { posts: `${me.postsSentToday}/${cfg.postsPerDay}`, replies: `${me.repliesSentToday}/${cfg.repliesPerDay}` },
+        queue: { count: q.items.length, next: q.items.map((j) => j.scheduledFor).filter(Boolean).sort()[0] || null },
+        harvest: client.harvestStatusNow(),
+      };
+    }
+    let me;
+    try { me = await client.me(); } catch (err) {
+      // ponytail: dashboard down should not hide whether the extension is connected
+      return { directExtension, dashboard: `not running (optional, only the dashboard tools need it): ${err.message}`, server: client.url };
+    }
+    const [cfg, q] = await Promise.all([client.settings().catch(() => ({})), client.scheduled({ status: 'active' }).catch(() => ({ items: [] }))]);
     const c = cfg.settings || cfg;
     const items = q.items || [];
     return {
@@ -366,8 +407,8 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       pairingCode: me.pairingCode,
       authVia: client.pairingCode ? 'pairing code (/x-login)' : 'email + password (.env)',
       xHandle: me.profile?.handle || null,
-      extension: me.extensionConnected ? 'connected' : 'NOT connected: open Chrome with the Xgorithm extension and pair it with this code',
-      directExtension: (await direct()) ? 'connected' : 'not connected: load the x-mcp extension/ folder in Chrome',
+      extension: me.extensionConnected ? 'connected' : 'NOT connected: open Chrome with the Dashboard extension and pair it with this code',
+      directExtension,
       automation: c.enabled ? 'on' : 'off',
       today: { posts: `${me.postsSentToday ?? 0}/${c.postsPerDay ?? '?'}`, replies: `${me.repliesSentToday ?? 0}/${c.repliesPerDay ?? '?'}` },
       queue: { count: items.length, next: items.map((j) => j.scheduledFor).filter(Boolean).sort()[0] || null },
@@ -375,32 +416,10 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     };
   }
 
-  // Switch account by pairing code: verify it, then persist it in .env so the next start uses it too.
-  async function xLogin({ code }) {
-    const next = String(code || '').trim().toUpperCase();
-    if (!/^XG-[A-Z0-9]{4,12}$/.test(next)) throw new Error('give the pairing code from the dashboard, e.g. XG-ABC123');
-    const prev = { pairingCode: client.pairingCode, token: client.token };
-    client.pairingCode = next;
-    client.token = null;
-    let status;
-    try {
-      status = await xStatus();
-    } catch (err) {
-      Object.assign(client, prev);
-      throw err;
-    }
-    let text = '';
-    try { text = fs.readFileSync(envPath, 'utf8'); } catch { /* new file */ }
-    const line = `XGORITHM_PAIRING_CODE=${next}`;
-    text = /^XGORITHM_PAIRING_CODE=.*$/m.test(text) ? text.replace(/^XGORITHM_PAIRING_CODE=.*$/m, line) : `${text.replace(/\n*$/, text ? '\n' : '')}${line}\n`;
-    fs.writeFileSync(envPath, text, { mode: 0o600 });
-    return { ok: true, savedTo: envPath, ...status };
-  }
-
   return {
     writingRules,
     xStatus,
-    xLogin,
+    extensionConnected: direct,
     // ---------- acting like a user (confirm required) ----------
     post: (a) => publish({ kind: 'post', ...a }),
     reply: async (a) => publish({ kind: 'reply', ...a, tweetUrl: statusUrl(a.tweetUrl) }),
@@ -411,6 +430,26 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       return publish({ kind: 'thread', ...a, texts: parts.map((t) => String(t || '').trim()) });
     },
     follow: ({ handle, confirm = false }) => followAction(handle, true, confirm),
+    repost: ({ tweetUrl, undo = false, confirm = false }) => toggleAction('repost', tweetUrl, !undo, confirm),
+    like: ({ tweetUrl, undo = false, confirm = false }) => toggleAction('like', tweetUrl, !undo, confirm),
+    // Accounts you (or handle) follow, cached for the scrape TTL; refresh rescrapes.
+    async myFollowing({ handle, refresh = false, max = 1000, search } = {}) {
+      if (!client.local) throw new Error('my_following needs the local backend');
+      const r = await client.following({ handle, refresh, max });
+      const needle = String(search || '').trim().toLowerCase();
+      const rows = needle ? r.following.filter((f) => `${f.handle} ${f.name}`.toLowerCase().includes(needle)) : r.following;
+      return { handle: r.handle, source: r.source, scrapedAt: r.scrapedAt, count: r.following.length, ...(needle ? { matches: rows.length } : {}), following: rows };
+    },
+    // Communities you are a member of; track:true also tracks the untracked ones (for top_posts, harvests).
+    async myCommunities({ refresh = false, track = false } = {}) {
+      if (!client.local) throw new Error('my_communities needs the local backend');
+      const r = await client.joinedCommunities({ refresh });
+      const cfg = await client.settings();
+      const tracked = new Set((cfg.communities || []).map((c) => c.id));
+      const added = track ? r.communities.filter((c) => !tracked.has(c.id)) : [];
+      if (added.length) await client.putSettings({ communities: [...(cfg.communities || []), ...added.map(({ id, label, url }) => ({ id, label, url }))] });
+      return { source: r.source, scrapedAt: r.scrapedAt, count: r.communities.length, communities: r.communities.map((c) => ({ ...c, tracked: tracked.has(c.id) || added.includes(c) })), ...(added.length ? { nowTracking: added.map((c) => c.label) } : {}) };
+    },
     unfollow: ({ handle, confirm = false }) => followAction(handle, false, confirm),
     // Reads the live follower count off the profile (through the extension), logs it, and reports change since the first and the previous reading.
     async followers() {
@@ -421,6 +460,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const first = log[0];
       const prev = log[log.length - 1];
       const row = { at: now().toISOString(), handle: r.handle || null, followers: r.followers, following: r.following };
+      if (client.local && r.handle) client.rememberHandle(r.handle);
       if (Number.isFinite(row.followers)) store.addFollowers(row);
       return {
         ...row,
@@ -437,7 +477,12 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const r = (await direct())
         ? await extension.dispatch({ type: 'join_community', communityId: id })
         : await client.action('join_community', { communityId: id });
-      return { status: 'done', community: url, joined: r.joined, pending: r.pending, changed: r.changed };
+      // X shows a change before it is saved: check your communities list (local backend).
+      let verified;
+      if (client.local && r.joined) {
+        verified = (await client.joinedCommunities({ refresh: true }).catch(() => ({ communities: [] }))).communities.some((c) => c.id === id);
+      }
+      return { status: 'done', community: url, joined: r.joined, pending: r.pending, changed: r.changed, ...(verified === undefined ? {} : { verified, ...(verified ? {} : { note: 'X showed you as a member, but your communities list does not include it yet. Check the community page.' }) }) };
     },
     async deletePost({ tweetUrl, tweetUrls, confirm = false }) {
       const urls = [...new Set([...(tweetUrl ? [tweetUrl] : []), ...(tweetUrls || [])].map(statusUrl))];
@@ -553,7 +598,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         key = hit.key;
       }
       const p = cache.clearPreview(key);
-      if (!confirm) return { status: 'preview', target: target || 'everything', ...p, instruction: `Nothing was deleted. To proceed, call again with confirm:true. This drops ${p.posts} cached post(s) from ${p.targets} target(s); xgorithm is not touched.` };
+      if (!confirm) return { status: 'preview', target: target || 'everything', ...p, instruction: `Nothing was deleted. To proceed, call again with confirm:true. This drops ${p.posts} cached post(s) from ${p.targets} target(s); the dashboard is not touched.` };
       return { status: 'cleared', target: target || 'everything', ...cache.clear(key) };
     },
 
@@ -629,7 +674,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const changes = {};
       for (const [k, v] of Object.entries(patch)) if (JSON.stringify(cfg[k] ?? null) !== JSON.stringify(v)) changes[k] = { from: cfg[k] ?? null, to: v };
       const risky = Object.keys(changes).filter((k) => SETTING_RULES[k].risky);
-      if (risky.length && !confirm) return { status: 'preview', changes, instruction: `${CONFIRM} This changes what xgorithm publishes (${risky.join(', ')}).` };
+      if (risky.length && !confirm) return { status: 'preview', changes, instruction: `${CONFIRM} This changes what the dashboard publishes (${risky.join(', ')}).` };
       await client.putSettings(patch);
       return { status: 'updated', changes, settings: await readSettings() };
     },
@@ -678,6 +723,10 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     },
 
     async discoverCommunities({ category } = {}) {
+      if (client.local) {
+        const r = await client.discoverCommunities(category);
+        return { found: r.found, discovered: r.items.map(({ label, id, url, category: c }) => ({ label, id, url, category: c })), ...(r.found ? { next: 'join_community to join one, add_community to track it.' } : { note: 'No communities found on the page', debugUrl: r.debugUrl, debugTitle: r.debugTitle }) };
+      }
       const before = new Set(((await client.discoveredCommunities()).items || []).map((c) => c.id));
       await client.discoverCommunities(category);
       const waitMs = Number(env.X_MCP_DISCOVER_WAIT_MS ?? 20000);
@@ -697,6 +746,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const out = items.map((j) => ({
         id: j.id, type: j.type, status: j.status, text: j.text, scheduledFor: j.scheduledFor || null,
         targetUrl: j.tweetUrl || null, project: projectOf(j.id),
+        ...(j.missed ? { missed: 'x-mcp was not running at this time: reschedule or send_now it' } : {}), ...(j.error ? { error: j.error } : {}),
       }));
       return { count: out.length, items: out };
     },
@@ -772,7 +822,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         const ids = new Set(store.jobIdsFor(proj.name));
         recent = (await client.jobs()).items.filter((j) => ids.has(j.id)).slice(-15).map((j) => j.text);
       }
-      // The account's voice brief, post modes and reply tone live in xgorithm settings; best effort, never blocks generation.
+      // The account's voice brief, post modes and reply tone live in the dashboard settings; best effort, never blocks generation.
       const [cfg, voice] = await Promise.all([client.settings().catch(() => ({})), client.voice().catch(() => ({}))]);
       const v = voice?.voice || {};
       const style = {
@@ -816,9 +866,9 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       if (!g.ok) throw new Error(g.error);
       const reply = { text: job.text, targetUrl: job.tweetUrl || null };
       if (!confirm) return { status: 'preview', jobId, reply, instruction: `${CONFIRM} This will publish the reply above to ${reply.targetUrl || 'the target tweet'} right now.` };
-      await client.sendNow(jobId);
+      const r = await client.sendNow(jobId);
       recordReply(job.tweetUrl, job.text, jobId);
-      return { status: 'sending', jobId, reply };
+      return { ...sentStatus(r), jobId, reply };
     },
 
     async sendNow({ jobId, confirm = false, longForm = false, allowRepeat = false }) {
@@ -829,9 +879,9 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       if (!g.ok) throw new Error(g.error);
       const post = { type: job.type, text: job.text, targetUrl: job.tweetUrl || null };
       if (!confirm) return { status: 'preview', jobId, post, instruction: `${CONFIRM} This will publish the ${job.type} above right now.` };
-      await client.sendNow(jobId);
+      const r = await client.sendNow(jobId);
       if (job.type === 'reply') recordReply(job.tweetUrl, job.text, jobId);
-      return { status: 'sending', jobId, post };
+      return { ...sentStatus(r), jobId, post };
     },
 
     async postAllQueued({ confirm = false, longForm = false, type, ids, previewToken: given } = {}) {

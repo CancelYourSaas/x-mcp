@@ -9,23 +9,23 @@ const INSTRUCTION_TIMEOUT_MS = 75_000;
 const RECONNECT_BASE_MS = 1500;
 const RECONNECT_MAX_MS = 30000;
 const HEARTBEAT_INTERVAL_MS = 20000;
-const KEEP_ALIVE_ALARM = 'xgorithm-keep-alive';
+const KEEP_ALIVE_ALARM = 'xmcp-keep-alive';
 const LIMITS = {
   maxPostsPerDay: 500,
   maxRepliesPerDay: 500,
 };
 
 const STORAGE_KEYS = {
-  enabled: 'xgorithm_enabled',
-  wsUrl: 'xgorithm_ws_url',
-  pairingCode: 'xgorithm_pairing_code',
-  actionLog: 'xgorithm_action_log',
-  dailyCounts: 'xgorithm_daily_counts',
-  composeUrl: 'xgorithm_compose_url',
+  enabled: 'xmcp_enabled',
+  wsUrl: 'xmcp_ws_url',
+  pairingCode: 'xmcp_pairing_code',
+  actionLog: 'xmcp_action_log',
+  dailyCounts: 'xmcp_daily_counts',
+  composeUrl: 'xmcp_compose_url',
 };
 // chrome.storage.session survives service-worker sleep but not a browser restart:
 // exactly the lifetime of a worker window we may still have to reap.
-const SESSION_WORKER_KEY = 'xgorithm_active_worker';
+const SESSION_WORKER_KEY = 'xmcp_active_worker';
 const DAILY_COUNT_DAYS = 7;
 
 let ws = null;
@@ -43,7 +43,7 @@ let logFlushTimer = null;
 function vlog(msg, data) {
   const row = { msg: String(msg || ''), data, t: Date.now() };
   try {
-    console.log('[xgorithm]', msg, data !== undefined ? data : '');
+    console.log('[xmcp]', msg, data !== undefined ? data : '');
   } catch {
     /* ignore */
   }
@@ -183,9 +183,40 @@ async function logAction({ instruction, result, error } = {}) {
   }
 }
 
+// Toolbar badge: green "X" while the bridge socket is open, red when offline. Click the icon to reconnect.
+function paintBadge() {
+  const on = !!status.connected;
+  chrome.action.setBadgeText({ text: 'X' }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color: on ? '#16a34a' : '#dc2626' }).catch(() => {});
+  chrome.action.setTitle({ title: on ? 'x-mcp: listening (connected)' : 'x-mcp: offline. Click to reconnect' }).catch(() => {});
+}
+
 function broadcastStatus() {
+  paintBadge();
   chrome.runtime.sendMessage({ type: 'status', status }).catch(() => {});
 }
+
+chrome.action.onClicked.addListener(() => {
+  reconnectAttempt = 0;
+  connectWebSocket({ force: true }).catch(() => {});
+});
+
+// The logged-in X account's numeric user id, from the twid cookie ("u=123"). x-mcp keeps its data per id.
+async function xUserId() {
+  try {
+    const c = await chrome.cookies.get({ url: 'https://x.com', name: 'twid' });
+    return decodeURIComponent(c?.value || '').match(/u=(\d+)/)?.[1] || null;
+  } catch {
+    return null;
+  }
+}
+
+// Account switch (log in as someone else): tell x-mcp so it uses that account's data.
+chrome.cookies.onChanged.addListener(({ cookie, removed }) => {
+  if (removed || cookie.name !== 'twid' || !/(^|\.)x\.com$/.test(cookie.domain.replace(/^\./, ''))) return;
+  const id = decodeURIComponent(cookie.value).match(/u=(\d+)/)?.[1];
+  if (id) sendWs({ type: 'account', xUserId: id });
+});
 
 function sendWs(payload) {
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -222,7 +253,7 @@ async function findXTab() {
 
 async function ensureContentScript(tabId, { force = false } = {}) {
   // Localhost fixtures are not in manifest content_scripts matches, so we inject.
-  // Force-reinject refreshes __xgorithmExecuteInstruction (content.js is an IIFE).
+  // Force-reinject refreshes __xmcpExecuteInstruction (content.js is an IIFE).
   // Prefer ping when possible so we do not spam inject on every compose.
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'ping' });
@@ -711,7 +742,7 @@ async function tryComposeViaDebugger(tabId, instruction, { isCurrent = () => tru
         const type = mf.type || 'image/jpeg';
         const blob = new Blob([bytes], { type });
         const ext = type.includes('video') ? 'mp4' : 'jpg';
-        dt.items.add(new File([blob], 'xgorithm-' + count + '.' + ext, { type }));
+        dt.items.add(new File([blob], 'xmcp-' + count + '.' + ext, { type }));
         count += 1;
       } catch {
         /* skip */
@@ -883,6 +914,153 @@ async function tryComposeViaDebugger(tabId, instruction, { isCurrent = () => tru
   }
 }
 
+// X's late-2026 layout ("xds" components) has no data-testid at all. Seen 2026-12-01.
+async function isNewXUi(tabId) {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    func: async () => {
+      for (let t = 0; t < 12000; t += 250) {
+        if (document.querySelector('[data-testid="primaryColumn"], [data-testid="tweetTextarea_0"]')) return false;
+        if (document.querySelector('[data-slot^="xds-"]')) return true;
+        await new Promise((res) => setTimeout(res, 250));
+      }
+      return false;
+    },
+  });
+  return !!r?.result;
+}
+
+// Compose on the new layout: a dialog with a plain <textarea> and a button labelled Post or Reply.
+// post: /compose/post. reply: /compose/post?in_reply_to=<id>. quote: the post's repost menu, item Quote.
+// Text goes in as trusted input (CDP insertText) and must match exactly before Post is clicked.
+async function composeNewUi(tabId, instruction, mediaFiles, track, ensureCurrent) {
+  const run = async (func, ...args) => (await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', args, func }))?.[0]?.result;
+  const id = (String(instruction.tweetUrl || '').match(/status\/(\d+)/) || [])[1];
+  if (instruction.communityId) throw new Error('Posting into a community is not supported on X\'s new layout yet; post without community');
+  if (instruction.type === 'reply') {
+    await chrome.tabs.update(tabId, { url: `https://x.com/compose/post?in_reply_to=${id}` });
+    await waitTabComplete(tabId);
+  } else if (instruction.type === 'quote') {
+    const opened = await run(async (sid) => {
+      const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+      for (let t = 0; t < 15000; t += 250) {
+        const art = [...document.querySelectorAll(`a[href$="/status/${sid}"]`)].filter((a) => !a.closest('[data-slot="embedded-tweet-frame"]'))
+          .map((a) => a.closest('article')).find((a) => a && !a.parentElement?.closest('article'));
+        const btn = art && [...art.querySelectorAll('[data-engagement-action="retweet"] button')].find((b) => b.closest('article') === art);
+        if (btn) {
+          btn.click();
+          for (let u = 0; u < 5000; u += 200) {
+            const item = [...document.querySelectorAll('[role="menuitem"]')].find((m) => /^quote$/i.test((m.innerText || '').trim()));
+            if (item) { item.click(); return { ok: true }; }
+            await sleep(200);
+          }
+          return { ok: false, menu: [...document.querySelectorAll('[role="menuitem"]')].map((m) => (m.innerText || '').trim()) };
+        }
+        await sleep(250);
+      }
+      return { ok: false };
+    }, id);
+    if (!opened?.ok) throw new Error(`Quote composer did not open${opened?.menu ? ` (menu: ${JSON.stringify(opened.menu)})` : ''}`);
+  }
+  ensureCurrent();
+  const ready = await run(async () => {
+    for (let t = 0; t < 15000; t += 250) {
+      if (document.querySelector('[role="dialog"] textarea')) return true;
+      await new Promise((res) => setTimeout(res, 250));
+    }
+    return false;
+  });
+  if (!ready) throw new Error(`New X composer did not open (no dialog textarea for ${instruction.type})`);
+  // The button names the action: a reply composer that says Post means X dropped in_reply_to.
+  const buttonRe = instruction.type === 'reply' ? '^reply$' : '^post$';
+  if (instruction.type === 'quote') {
+    const card = await run((sid) => !!document.querySelector(`[role="dialog"] a[href*="/status/${sid}"], [role="dialog"] [data-href*="/status/${sid}"]`), id);
+    if (!card) throw new Error('Quote composer opened without the quoted post; not posting');
+  }
+  if (instruction.mediaUrls?.length && (mediaFiles?.length || 0) !== Math.min(4, instruction.mediaUrls.length)) {
+    throw new Error(`only ${mediaFiles?.length || 0} of ${instruction.mediaUrls.length} media files could be loaded; not posting`);
+  }
+
+  if (mediaFiles?.length) {
+    const att = await run(async (files) => {
+      const dlg = document.querySelector('[role="dialog"]');
+      const input = dlg?.querySelector('input[type="file"]');
+      if (!input) return { error: 'no file input in the composer' };
+      const shown = () => dlg.querySelectorAll('img, video').length;
+      const previews = () => dlg.querySelectorAll('img[src^="blob:"], video').length;
+      const before = shown();
+      const dt = new DataTransfer();
+      files.forEach((mf, i) => {
+        // fetch('data:...') is blocked by x.com's CSP: decode by hand.
+        const bin = atob(String(mf.dataUrl || '').split(',')[1] || '');
+        const bytes = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k += 1) bytes[k] = bin.charCodeAt(k);
+        const type = mf.type || 'image/jpeg';
+        dt.items.add(new File([bytes], `media-${i}.${type.includes('video') ? 'mp4' : type.split('/')[1] || 'jpg'}`, { type }));
+      });
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      for (let t = 0; t < 60000; t += 500) {
+        if (input.files.length === files.length && (previews() >= files.length || shown() >= before + files.length)) return { attached: files.length };
+        await new Promise((res) => setTimeout(res, 500));
+      }
+      return { error: `media preview did not appear (${shown() - before} of ${files.length})` };
+    }, mediaFiles.slice(0, 4));
+    // never publish text-only when media was asked for
+    if (!att?.attached) throw new Error(`media attach failed: ${att?.error || 'unknown'}`);
+  }
+
+  ensureCurrent();
+  await run(() => { const ta = document.querySelector('[role="dialog"] textarea'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
+  const text = String(instruction.text || '');
+  await chrome.debugger.sendCommand({ tabId }, 'Input.insertText', { text });
+  const state = (want, re) => run((w, r) => {
+    const ta = document.querySelector('[role="dialog"] textarea');
+    const norm = (v) => String(v || '').replace(/\r\n/g, '\n').trim();
+    const btn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => new RegExp(r, 'i').test((b.innerText || '').trim()));
+    return { open: !!ta, matches: !!ta && norm(ta.value) === norm(w), value: ta ? ta.value.slice(0, 80) : null, enabled: !!btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true', button: btn ? btn.innerText.trim() : null };
+  }, want, re);
+  // Video uploads keep Post disabled until processed: wait up to 2 minutes for a steady match + enabled.
+  let st = null;
+  for (let t = 0, stable = 0; t < 120000 && stable < 3; t += 300) {
+    await new Promise((res) => setTimeout(res, 300));
+    st = await state(text, buttonRe);
+    stable = st?.matches && st.enabled ? stable + 1 : 0;
+    if (!st?.matches && t > 4000) break;
+  }
+  if (!st?.matches) throw new Error(`Compose text does not match the instruction (composer has ${JSON.stringify(st?.value)}); not posting`);
+  if (!st.button) throw new Error(`no ${instruction.type === 'reply' ? 'Reply' : 'Post'} button in the composer; not posting`);
+  if (!st.enabled) throw new Error(`${st.button} button stayed disabled; not posting`);
+
+  ensureCurrent();
+  track.attemptedClick = true;
+  const sent = await run(async (skipId, re) => {
+    const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+    const alertsText = () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((n) => (n.innerText || '').trim()).join(' | ');
+    const before = alertsText();
+    const btn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => new RegExp(re, 'i').test((b.innerText || '').trim()));
+    btn.click();
+    const statusLink = () => [...document.querySelectorAll('[role="status"] a[href*="/status/"], [role="alert"] a[href*="/status/"]')]
+      .map((a) => (a.getAttribute('href') || '').split('?')[0]).find((h) => /\/status\/\d+$/.test(h) && !h.endsWith(`/status/${skipId}`));
+    for (let t = 0; t < 20000; t += 250) {
+      const alerts = alertsText();
+      // only text that appeared after the click; X refused it, so nothing was posted
+      if (alerts !== before && /something went wrong|try again|couldn.?t|unable to|already said that/i.test(alerts.replace(before, ''))) return { submitted: false, error: `X said: ${alerts.slice(0, 200)}` };
+      if (!document.querySelector('[role="dialog"] textarea')) {
+        for (let u = 0; u < 5000 && !statusLink(); u += 250) await sleep(250);
+        const href = statusLink();
+        return { submitted: true, tweetUrl: href ? (href.startsWith('http') ? href : `https://x.com${href}`) : null };
+      }
+      await sleep(250);
+    }
+    return { submitted: null, error: 'composer still open 20s after clicking; not confirmed' };
+  }, id || '', buttonRe);
+  track.submitted = sent?.submitted === true;
+  if (!sent?.submitted) throw new Error(sent?.error || 'publish not confirmed');
+  return { submitted: true, attemptedClick: true, tweetUrl: sent.tweetUrl, via: 'new-layout' };
+}
+
 function absoluteStatusUrl(href) {
   const raw = String(href || '').split('?')[0];
   if (!/\/status\/\d+/.test(raw)) return null;
@@ -996,6 +1174,7 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
   let tab = await findXTab();
   let ownedTabId = null;
   let workerUrl = null;
+  let newUi = false;
   const isScrape =
     instruction.type === 'scrape_search' || instruction.type === 'scrape_feed' || instruction.type === 'discover_communities';
   const isCompose = instruction.type === 'post' || instruction.type === 'reply' || instruction.type === 'quote';
@@ -1040,7 +1219,8 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
       ensureCurrent();
       tab = (await openWorkerTab(workerUrl, isMock ? 1500 : 2800, generation)).tab;
       ownedTabId = tab.id;
-      if (instruction.type === 'post' && instruction.communityId) {
+      newUi = !isMock && await isNewXUi(tab.id);
+      if (instruction.type === 'post' && instruction.communityId && !newUi) {
         // The community page has no inline composer: open it (and check its audience) here too.
         await openModalComposer(tab.id, instruction, ensureCurrent);
       }
@@ -1053,6 +1233,13 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
     const needsForce = isScrape || isCompose;
     ensureCurrent();
     await ensureContentScript(tab.id, { force: needsForce });
+
+    if (isCompose && newUi) {
+      track.composeStarted = true;
+      track.clickKnown = true;
+      const result = await composeNewUi(tab.id, instruction, mediaFiles, track, ensureCurrent);
+      return { ok: true, result: { ...result, workerUrl } };
+    }
 
     // Post/reply compose must run in the page MAIN world so Draft.js enables Post.
     if (isCompose) {
@@ -1131,7 +1318,7 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
                 const type = mf.type || 'image/jpeg';
                 const blob = new Blob([bytes], { type });
                 const ext = type.includes('video') ? 'mp4' : 'jpg';
-                dt.items.add(new File([blob], `xgorithm-${count}.${ext}`, { type }));
+                dt.items.add(new File([blob], `xmcp-${count}.${ext}`, { type }));
                 count += 1;
               } catch {
                 /* skip */
@@ -1514,33 +1701,168 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
   }
 }
 
-const ACCOUNT_ACTIONS = ['delete_post', 'update_bio', 'update_avatar', 'follow', 'join_community', 'profile_stats'];
+// Trusted click through the debugger the worker tab holds: X's new engagement buttons ignore element.click().
+async function cdpClick(tabId, { x, y }) {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+    await chrome.debugger.sendCommand({ tabId }, 'Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+  }
+}
+
+// In-page (serialized, no outer scope): the like/repost button of the post itself, scrolled into view.
+function locateEngagement(sid, type) {
+  const own = (a) => !a.closest('[data-slot="embedded-tweet-frame"]');
+  const art = [...document.querySelectorAll('article[data-testid="tweet"]')].find((a) => a.querySelector(`a[href$="/status/${sid}"] time`))
+    || [...document.querySelectorAll(`a[href$="/status/${sid}"]`)].filter(own).map((a) => a.closest('article')).find((a) => a && !a.parentElement?.closest('article'));
+  if (!art) return null;
+  const [onId, offId, act] = type === 'repost' ? ['retweet', 'unretweet', 'retweet'] : ['like', 'unlike', 'like'];
+  const b = art.querySelector(`[data-testid="${onId}"], [data-testid="${offId}"]`)
+    || [...art.querySelectorAll(`[data-engagement-action="${act}"] button`)].find((x) => x.closest('article') === art);
+  if (!b) return null;
+  b.scrollIntoView({ block: 'center', behavior: 'instant' });
+  const r = b.getBoundingClientRect();
+  const x = r.x + r.width / 2;
+  const y = r.y + r.height / 2;
+  // only click when the button itself is what sits under the point (not a header, overlay or mid-scroll)
+  const top = document.elementFromPoint(x, y);
+  return { x, y, hit: !!top && (b === top || b.contains(top)), on: b.getAttribute('data-testid') === offId || b.getAttribute('aria-pressed') === 'true', label: b.getAttribute('aria-label'), vw: innerWidth, vh: innerHeight, topTag: top ? `${top.tagName}.${top.getAttribute('data-slot') || ''}` : null };
+}
+
+function locateMenuItem(pattern) {
+  const re = new RegExp(pattern, 'i');
+  const m = [...document.querySelectorAll('[role="menuitem"], [data-testid="retweetConfirm"], [data-testid="unretweetConfirm"]')].find((x) => re.test((x.innerText || '').trim()));
+  if (!m) {
+    const trigger = document.querySelector('[data-engagement-action="retweet"] button[aria-expanded="true"]');
+    const menus = [...document.querySelectorAll('[role="menu"], [data-slot*="menu-popup"], [data-slot*="menu-content"], [data-open]')];
+    return { items: [...document.querySelectorAll('[role="menuitem"]')].map((x) => (x.innerText || '').trim().slice(0, 30)), expanded: !!trigger, menus: menus.map((x) => `${x.tagName}|${x.getAttribute('role')}|${x.getAttribute('data-slot')}|${(x.innerText || '').trim().slice(0, 80)}`).slice(0, 5) };
+  }
+  const r = m.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+}
+
+// Like/unlike or repost/undo on the post's own page, with trusted clicks; verified by the button state.
+async function toggleEngagement(tabId, instr) {
+  const sid = (String(instr.tweetUrl).match(/status\/(\d+)/) || [])[1];
+  const run = async (func, ...args) => (await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', args, func }))?.[0]?.result;
+  const poll = async (fn, ms) => { for (let t = 0; t < ms; t += 300) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } return null; };
+  const key = instr.type === 'repost' ? 'reposted' : 'liked';
+  let seen = null;
+  // The button renders before X wires it up: a click in the first second after load is ignored.
+  await poll(() => run(locateEngagement, sid, instr.type), 25000);
+  await new Promise((r) => setTimeout(r, 2500));
+  const b = await poll(async () => { seen = await run(locateEngagement, sid, instr.type); return seen?.hit ? seen : null; }, 10000);
+  if (!b) throw new Error(seen ? `the ${instr.type} button is covered or off screen (${JSON.stringify(seen)})` : `No ${instr.type} button on ${instr.tweetUrl} (deleted, protected or not loaded?)`);
+  if (b.on === instr.on) return { tweetUrl: instr.tweetUrl, [key]: instr.on, changed: false };
+  await cdpClick(tabId, b);
+  if (instr.type === 'repost') {
+    let last = null;
+    const item = await poll(async () => { last = await run(locateMenuItem, instr.on ? '^repost$' : '^undo repost$'); return last?.x != null ? last : null; }, 5000);
+    if (!item) throw new Error(`${instr.on ? 'Repost' : 'Undo repost'} menu item did not appear (${JSON.stringify(last || {})})`);
+    await cdpClick(tabId, item);
+  }
+  const done = await poll(async () => { const s = await run(locateEngagement, sid, instr.type); return s && s.on === instr.on ? s : null; }, 10000);
+  if (!done) throw new Error(`${instr.type} did not take effect (clicked ${JSON.stringify(b)})`);
+  // X flips the button before its request lands: keep the tab open until it has (closing it cancels the request).
+  // A reload right after reads X's stale cache, so it is no check. Measured 2026-12-01.
+  await new Promise((r) => setTimeout(r, 4000));
+  return { tweetUrl: instr.tweetUrl, [key]: instr.on, changed: true };
+}
+
+// In-page (serialized): a visible button whose text or aria-label matches, scrolled into view, with its center.
+function locateByText(pattern, scopeSel) {
+  const re = new RegExp(pattern, 'i');
+  const roots = scopeSel ? [...document.querySelectorAll(scopeSel)] : [document];
+  const label = (b) => (b.innerText || '').trim() || b.getAttribute('aria-label') || '';
+  for (const root of roots) {
+    const b = [...root.querySelectorAll('button, [role="button"]')].find((x) => re.test(label(x)) && x.getClientRects().length);
+    if (!b) continue;
+    b.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = b.getBoundingClientRect();
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    const top = document.elementFromPoint(x, y);
+    return { x, y, hit: !!top && (b === top || b.contains(top)), text: label(b) };
+  }
+  return null;
+}
+
+// In-page: the membership state the community page shows.
+function communityState() {
+  const label = (b) => (b.innerText || '').trim() || b.getAttribute('aria-label') || '';
+  const texts = [...document.querySelectorAll('button, [role="button"]')].map(label);
+  const has = (re) => texts.some((t) => re.test(t));
+  return {
+    join: has(/^(join|ask to join|gå med|be om att gå med)$/i),
+    member: has(/^(joined|member|leave community|medlem|gått med|lämna)$/i),
+    pending: has(/^(pending|requested|cancel request|väntar|begärt)$/i),
+  };
+}
+
+// Join a community with trusted clicks; accept its rules if asked. Success = the page shows member or pending.
+async function joinCommunity(tabId) {
+  const run = async (func, ...args) => (await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', args, func }))?.[0]?.result;
+  const poll = async (fn, ms) => { for (let t = 0; t < ms; t += 300) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } return null; };
+  const JOIN = '^(join|ask to join|gå med|be om att gå med)$';
+  const first = await poll(async () => { const st = await run(communityState); return st && (st.join || st.member || st.pending) ? st : null; }, 20000);
+  if (!first) throw new Error('No Join button on the community page (not loaded, or X changed the page)');
+  if (!first.join) return { joined: first.member, pending: first.pending, changed: false };
+  await new Promise((r) => setTimeout(r, 2500)); // the button renders before X wires it up
+  const btn = await poll(async () => { const b = await run(locateByText, JOIN); return b?.hit ? b : null; }, 8000);
+  if (!btn) throw new Error('Join button is covered or off screen');
+  await cdpClick(tabId, btn);
+  // Communities with rules ask to agree first.
+  const agree = await poll(async () => { const b = await run(locateByText, '^(agree|accept|agree and join|join|i agree|godkänn|gå med)$', '[role="dialog"], [role="alertdialog"]'); return b?.hit ? b : null; }, 4000);
+  if (agree) await cdpClick(tabId, agree);
+  const after = await poll(async () => { const st = await run(communityState); return st && (st.member || st.pending) ? st : null; }, 12000);
+  if (!after) throw new Error(`Join did not take effect (page shows ${JSON.stringify(await run(communityState))})`);
+  await new Promise((r) => setTimeout(r, 4000)); // keep the tab open until X's request has landed
+  return { joined: after.member && !after.pending, pending: after.pending, changed: true };
+}
+
+const ACCOUNT_ACTIONS = ['delete_post', 'update_bio', 'update_avatar', 'follow', 'join_community', 'profile_stats', 'repost', 'like', 'following_list'];
 
 // Delete own post / set bio / set avatar, in a background worker tab like compose.
 // ponytail: matches X's English and Swedish menu text for "Delete"; add locales if the UI language changes.
 async function runAccountAction(instruction, generation) {
-  if (instruction.type === 'profile_stats' && !instruction.profileUrl) {
-    const { tab: home } = await openWorkerTab('https://x.com/home', 0, generation);
-    const [got] = await chrome.scripting.executeScript({
-      target: { tabId: home.id },
-      world: 'MAIN',
-      func: async () => {
-        for (let t = 0; t < 15000; t += 250) {
-          const href = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href') || '';
-          if (/^\/[A-Za-z0-9_]{1,15}$/.test(href)) return `https://x.com${href}`;
-          await new Promise((r) => setTimeout(r, 250));
-        }
-        return null;
-      },
-    });
-    await chrome.tabs.remove(home.id).catch(() => {});
-    if (!got?.result) throw new Error('Could not find your profile link. Open x.com while logged in.');
-    instruction.profileUrl = got.result;
+  const needsOwnProfile = (instruction.type === 'profile_stats' && !instruction.profileUrl) || (instruction.type === 'following_list' && !instruction.handle);
+  if (needsOwnProfile) {
+    // Hidden worker tabs often never render X's sidebar (Comet, throttled background tabs), so ask a tab you already have open first.
+    const findProfileUrl = async (tabId, waitMs) => {
+      const [got] = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        args: [waitMs],
+        func: async (ms) => {
+          const sel = 'a[data-testid="AppTabBar_Profile_Link"], a[data-testid="DashButton_ProfileIcon_Link"], a[aria-label="Profile"], a[aria-label="Profil"]';
+          for (let t = 0; t <= ms; t += 250) {
+            const href = document.querySelector(sel)?.getAttribute('href') || '';
+            if (/^\/[A-Za-z0-9_]{1,15}$/.test(href)) return `https://x.com${href}`;
+            const m = (document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]')?.innerText || '').match(/@([A-Za-z0-9_]{1,15})/);
+            if (m) return `https://x.com/${m[1]}`;
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          return null;
+        },
+      });
+      return got?.result || null;
+    };
+    const open = await findXTab();
+    let url = open && /^https:\/\/(x|twitter)\.com\//.test(open.url || '') ? await findProfileUrl(open.id, 3000).catch(() => null) : null;
+    if (!url) {
+      const { tab: home } = await openWorkerTab('https://x.com/home', 0, generation);
+      url = await findProfileUrl(home.id, 15000).catch(() => null);
+      const title = url ? '' : (await chrome.tabs.get(home.id).catch(() => null))?.url || '';
+      await chrome.tabs.remove(home.id).catch(() => {});
+      if (!url) throw new Error(`Could not find your profile link (worker tab ended on ${title || 'unknown page'}). Open x.com in a normal tab, logged in, and retry.`);
+    }
+    instruction.profileUrl = url;
+    if (instruction.type === 'following_list') instruction.handle = url.split('/').pop();
   }
   const mediaFiles = instruction.type === 'update_avatar' ? await fetchMediaFiles(instruction.mediaUrls) : null;
   if (instruction.type === 'update_avatar' && !mediaFiles?.length) throw new Error('Could not load the avatar image');
   // One post: its status page. Several: the profile once, deleting in place (no page load per post).
   const url = instruction.type === 'profile_stats' ? instruction.profileUrl
+    : instruction.type === 'repost' || instruction.type === 'like' ? instruction.tweetUrl
+    : instruction.type === 'following_list' ? `https://x.com/${instruction.handle}/following`
     : instruction.type === 'follow' ? `https://x.com/${instruction.handle}`
     : instruction.type === 'join_community' ? `https://x.com/i/communities/${instruction.communityId}`
     : instruction.type !== 'delete_post' ? 'https://x.com/settings/profile'
@@ -1548,6 +1870,8 @@ async function runAccountAction(instruction, generation) {
   const { tab } = await openWorkerTab(url, 0, generation);
   try {
     if (generation !== instructionGeneration) throw new Error('Superseded');
+    if (instruction.type === 'repost' || instruction.type === 'like') return await toggleEngagement(tab.id, instruction);
+    if (instruction.type === 'join_community') return await joinCommunity(tab.id);
     // X ignores values set from page JS (Save posts the old ones), so type like a user over CDP,
     // on the debugger openWorkerTab already holds for focus emulation.
     if (instruction.type === 'update_bio') {
@@ -1577,7 +1901,7 @@ async function runAccountAction(instruction, generation) {
     const [inj] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       world: 'MAIN',
-      args: [{ type: instruction.type, statusIds: instruction.statusIds, bio: instruction.bio, name: instruction.name, handle: instruction.handle, follow: instruction.follow, communityId: instruction.communityId }, mediaFiles?.[0] || null],
+      args: [{ type: instruction.type, statusIds: instruction.statusIds, bio: instruction.bio, name: instruction.name, handle: instruction.handle, follow: instruction.follow, communityId: instruction.communityId, tweetUrl: instruction.tweetUrl, on: instruction.on, max: instruction.max }, mediaFiles?.[0] || null],
       func: async (instr, media) => {
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const waitFor = async (fn, ms = 10000) => {
@@ -1589,7 +1913,14 @@ async function runAccountAction(instruction, generation) {
           return null;
         };
         const target = (id) => [...document.querySelectorAll('article[data-testid="tweet"]')]
-          .find((a) => a.querySelector(`a[href$="/status/${id}"] time`));
+          .find((a) => a.querySelector(`a[href$="/status/${id}"] time`))
+          // X's late-2026 layout (no test ids, no <time>): the outer article whose own timestamp links to the post.
+          || [...document.querySelectorAll(`a[href$="/status/${id}"]`)]
+            .filter((a) => !a.closest('[data-slot="embedded-tweet-frame"]')) // a quoted card links to the post it quotes
+            .map((a) => a.closest('article')).find((a) => a && !a.parentElement?.closest('article'));
+        // A button of the post itself, not of a post it quotes.
+        const ownButton = (art, sel) => [...(art?.querySelectorAll(sel) || [])].find((b) => b.closest('article') === art);
+        const dialogButton = (re) => [...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].find((b) => re.test((b.innerText || '').trim()));
         // Profile timeline is virtualized: scroll down to find the post, then once more from the top.
         // ponytail: up to 60 screens per pass; a post deeper than that is reported not found.
         const find = async (id) => {
@@ -1614,7 +1945,7 @@ async function runAccountAction(instruction, generation) {
           const art = await find(id);
           if (!art) throw new Error('not found (already deleted?)');
           art.scrollIntoView({ block: 'center' });
-          art.querySelector('[data-testid="caret"]')?.click();
+          (art.querySelector('[data-testid="caret"]') || ownButton(art, 'button[aria-label="More"]'))?.click();
           const del = await waitFor(() => [...document.querySelectorAll('[role="menu"] [role="menuitem"]')]
             .find((m) => /^(delete|radera)$/i.test(m.textContent.trim())), 5000);
           if (!del) {
@@ -1623,7 +1954,7 @@ async function runAccountAction(instruction, generation) {
             throw new Error(`no Delete in the post menu (not your post?) menu: ${JSON.stringify(items)}`);
           }
           del.click();
-          const ok = await waitFor(() => document.querySelector('[data-testid="confirmationSheetConfirm"]'), 5000);
+          const ok = await waitFor(() => document.querySelector('[data-testid="confirmationSheetConfirm"]') || dialogButton(/^(delete|radera)$/i), 5000);
           if (!ok) throw new Error('delete confirmation did not open');
           ok.click();
           if (!await waitFor(() => !target(id), 10000)) throw new Error('still visible after delete');
@@ -1643,51 +1974,61 @@ async function runAccountAction(instruction, generation) {
           return { followers: num(f.innerText), following: num(link('following')?.innerText), handle: location.pathname.split('/')[1] };
         }
 
-        if (instr.type === 'join_community') {
-          // ponytail: matched by button text (English/Swedish); X has no stable testid on the Join button.
-          const main = () => document.querySelector('[data-testid="primaryColumn"]') || document;
-          const button = (re) => [...main().querySelectorAll('button, [role="button"]')]
-            .find((b) => re.test((b.innerText || '').trim()));
-          const JOIN = /^(join|ask to join|gå med|be om att gå med)$/i;
-          const MEMBER = /^(joined|member|medlem|gått med)$/i;
-          const PENDING = /^(pending|requested|väntar|begärt)$/i;
-          const found = await waitFor(() => button(JOIN) || button(MEMBER) || button(PENDING), 15000);
-          if (!found) {
-            const seen = [...main().querySelectorAll('button')].map((b) => (b.innerText || '').trim()).filter(Boolean).slice(0, 12);
-            throw new Error(`No Join button on the community page (buttons: ${seen.join(' | ') || 'none'})`);
+        if (instr.type === 'following_list') {
+          // Accounts on /<handle>/following, collected while scrolling (the list is virtualized).
+          const max = Math.min(5000, Math.max(1, Number(instr.max) || 1000));
+          await waitFor(() => document.querySelector('main button[aria-label^="Follow"]'), 15000);
+          const seen = new Map();
+          let stuck = 0;
+          for (let i = 0; i < 400 && seen.size < max; i++) {
+            // Each row has one follow button labelled "Follow @x" / "Following @x" (old and new X UI; no test ids needed).
+            for (const b of (document.querySelector('main') || document).querySelectorAll('button[aria-label]')) {
+              const m = (b.getAttribute('aria-label') || '').match(/@([A-Za-z0-9_]{1,15})\s*$/);
+              if (!m || m[1].toLowerCase() === String(instr.handle).toLowerCase() || seen.has(m[1].toLowerCase())) continue;
+              let row = b.parentElement;
+              while (row && row !== document.body && !row.querySelector(`a[href="/${m[1]}" i]`)) row = row.parentElement;
+              const name = (row?.innerText || '').split('\n').map((x) => x.trim()).find(Boolean) || '';
+              seen.set(m[1].toLowerCase(), { handle: `@${m[1]}`, name: name.slice(0, 80) });
+            }
+            const y = window.scrollY;
+            window.scrollBy(0, Math.floor(window.innerHeight * 0.9));
+            await sleep(1200);
+            if (window.scrollY === y) { if (++stuck >= 3) break; await sleep(1200); } else stuck = 0;
           }
-          if (!JOIN.test(found.innerText.trim())) {
-            return { joined: MEMBER.test(found.innerText.trim()), pending: PENDING.test(found.innerText.trim()), changed: false };
-          }
-          found.click();
-          // Communities with rules ask to agree first.
-          const agree = await waitFor(() => [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] [role="button"]')]
-            .find((b) => /agree|accept|godkänn|join|gå med/i.test((b.innerText || '').trim())), 3000);
-          if (agree) agree.click();
-          const after = await waitFor(() => button(MEMBER) || button(PENDING) || (!button(JOIN) && !document.querySelector('[role="dialog"]') ? 'gone' : null), 10000);
-          if (!after) throw new Error('Join did not take effect (Join button still shown)');
-          const pending = after !== 'gone' && PENDING.test(after.innerText.trim());
-          return { joined: !pending, pending, changed: true };
+          const out = { handle: `@${instr.handle}`, following: [...seen.values()].slice(0, max) };
+          // Empty: say what rendered, so a login wall or a layout change is visible instead of "follows nobody".
+          if (!out.following.length) out.debug = { url: location.href, title: document.title, text: (document.querySelector('main') || document.body).innerText.slice(0, 300) };
+          return out;
         }
 
         if (instr.type === 'follow') {
-          // The profile's own button names the handle in its aria-label (any UI language); sidebar suggestions do not match.
+          // The profile header's own button names the handle in its aria-label (any UI language); sidebar suggestions and other accounts' buttons do not match.
           const h = instr.handle.toLowerCase();
-          const btn = () => [...document.querySelectorAll('[data-testid$="-follow"], [data-testid$="-unfollow"]')]
-            .find((b) => (b.getAttribute('aria-label') || '').toLowerCase().includes(`@${h}`));
-          const isFollowing = (b) => b.getAttribute('data-testid').endsWith('-unfollow');
-          const b = await waitFor(btn, 15000);
-          if (!b) throw new Error(`No follow button for @${instr.handle} (account missing, suspended or blocked?)`);
+          const labelHandle = (b) => (b.getAttribute('aria-label') || '').toLowerCase().match(/@(\w+)/)?.[1];
+          const header = () => document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector('main') || document.createElement('div');
+          const btn = () => [...header().querySelectorAll('[data-testid$="-follow"], [data-testid$="-unfollow"]')]
+            .find((b) => labelHandle(b) === h)
+            // new layout: aria-label "Follow @x" / "Following @x"
+            || [...header().querySelectorAll('button[aria-label]')].find((b) => /^(follow|following|unfollow|follow back) @/i.test(b.getAttribute('aria-label') || '') && labelHandle(b) === h);
+          const isFollowing = (b) => (b.getAttribute('data-testid') || '').endsWith('-unfollow') || /^(following|unfollow) /i.test(b.getAttribute('aria-label') || '');
+          if (!await waitFor(btn, 15000)) return { __error: `No follow button for @${instr.handle} (account missing, suspended or blocked?)` };
+          await sleep(2000); // the button renders before X wires it up; an early click is ignored
+          const b = btn();
           if (isFollowing(b) === instr.follow) return { handle: instr.handle, following: instr.follow, changed: false };
           b.click();
           if (!instr.follow) {
-            const ok = await waitFor(() => document.querySelector('[data-testid="confirmationSheetConfirm"]'), 5000);
-            if (!ok) throw new Error('Unfollow confirmation did not open');
-            ok.click();
+            const ok = await waitFor(() => document.querySelector('[data-testid="confirmationSheetConfirm"]') || dialogButton(/^unfollow$/i)
+              || [...document.querySelectorAll('[role="menuitem"]')].find((m) => /^unfollow\b/i.test((m.innerText || '').trim())), 5000);
+            // The new layout may unfollow on the first click; the state check below decides.
+            ok?.click();
+            if (!ok) await sleep(1500);
           }
           if (!await waitFor(() => btn() && isFollowing(btn()) === instr.follow, 10000)) {
-            throw new Error(`${instr.follow ? 'Follow' : 'Unfollow'} did not take effect`);
+            const now = btn();
+            const popups = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].map((x) => (x.innerText || '').trim().slice(0, 120));
+            return { __error: `${instr.follow ? 'Follow' : 'Unfollow'} did not take effect (button now ${JSON.stringify(now?.getAttribute('aria-label'))}, popups ${JSON.stringify(popups)})` };
           }
+          await sleep(2500); // X flips the button before its request lands; closing the tab early cancels it
           return { handle: instr.handle, following: instr.follow, changed: true };
         }
 
@@ -1707,7 +2048,7 @@ async function runAccountAction(instruction, generation) {
         }
 
         // Progress breadcrumb: window.name survives the navigation Save causes; read back below.
-        const stage = (s) => { window.name = `xg:${s}@${location.pathname}`; };
+        const stage = (s) => { window.name = `xmcp:${s}@${location.pathname}`; };
         stage('start');
         const dialog = await waitFor(() => document.querySelector('textarea[name="description"]')?.closest('[role="dialog"]'), 15000);
         stage('dialog');
@@ -1761,6 +2102,8 @@ async function runAccountAction(instruction, generation) {
       },
     });
     if (inj?.error) throw new Error(inj.error.message || String(inj.error));
+    // Some Chromium builds drop exceptions from injected functions: branches report errors as values.
+    if (inj?.result?.__error) throw new Error(inj.result.__error);
     if (inj?.result) return inj.result;
     // Save on X's profile dialog navigates the tab, killing the script mid-wait. Reload the
     // editor and read the bio back to tell a real save from a lost one.
@@ -1825,13 +2168,13 @@ async function runInstruction(msg) {
   const { [STORAGE_KEYS.enabled]: enabled = true } = await getStorage([STORAGE_KEYS.enabled]);
   if (!enabled) {
     await logAction({ instruction: msg, error: 'Kill switch enabled' });
-    sendWs({ id: msg.id, status: 'error', error: 'Kill switch enabled' });
+    sendWs({ id: msg.id, status: 'error', error: 'Kill switch enabled', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Kill switch enabled' });
     return;
   }
 
   if (!msg.approved && msg.type !== 'ping' && msg.type !== 'noop') {
-    sendWs({ id: msg.id, status: 'error', error: 'Instruction not approved' });
+    sendWs({ id: msg.id, status: 'error', error: 'Instruction not approved', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Instruction not approved' });
     return;
   }
@@ -1839,13 +2182,13 @@ async function runInstruction(msg) {
   const counts = await getDailyCounts();
   if ((msg.type === 'post' || msg.type === 'quote') && counts.posts >= LIMITS.maxPostsPerDay) {
     await logAction({ instruction: msg, error: 'Daily post cap reached' });
-    sendWs({ id: msg.id, status: 'error', error: 'Daily post cap reached' });
+    sendWs({ id: msg.id, status: 'error', error: 'Daily post cap reached', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Daily post cap reached' });
     return;
   }
   if (msg.type === 'reply' && counts.replies >= LIMITS.maxRepliesPerDay) {
     await logAction({ instruction: msg, error: 'Daily reply cap reached' });
-    sendWs({ id: msg.id, status: 'error', error: 'Daily reply cap reached' });
+    sendWs({ id: msg.id, status: 'error', error: 'Daily reply cap reached', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Daily reply cap reached' });
     return;
   }
@@ -1865,7 +2208,7 @@ async function runInstruction(msg) {
       return;
     }
     if (ACCOUNT_ACTIONS.includes(msg.type)) {
-      const ms = Math.max(INSTRUCTION_TIMEOUT_MS, 30_000 + 15_000 * (msg.statusIds?.length || 0));
+      const ms = msg.type === 'following_list' ? 600_000 : Math.max(INSTRUCTION_TIMEOUT_MS, 30_000 + 15_000 * (msg.statusIds?.length || 0));
       const result = await withTimeout(runAccountAction(msg, generation), ms, msg.type);
       await logAction({ instruction: msg, result });
       sendWs({ id: msg.id, status: 'done', success: true, result });
@@ -1881,8 +2224,8 @@ async function runInstruction(msg) {
               : 'Post';
     const response = await withTimeout(
       runOnXContent(msg, generation, track),
-      // Deep scrapes scroll up to 100 pages at ~2.7s each.
-      Math.max(INSTRUCTION_TIMEOUT_MS, 30_000 + 3_000 * (Number(msg.maxPages) || 0)),
+      // Deep scrapes scroll up to 100 pages at ~2.7s each; media uploads (video) need up to ~3 minutes.
+      Math.max(INSTRUCTION_TIMEOUT_MS, 30_000 + 3_000 * (Number(msg.maxPages) || 0), msg.mediaUrls?.length ? 240_000 : 0),
       label
     );
     const result = response.result || response;
@@ -1980,7 +2323,7 @@ async function connectWebSocket({ force = false } = {}) {
       // replacement socket dies, and its close would then skip the reconnect.
       const prev = ws;
       ws = null;
-      prev.xgIntentionalClose = true;
+      prev.xmcpIntentionalClose = true;
       try {
         prev.close();
       } catch {
@@ -2031,6 +2374,7 @@ async function connectWebSocket({ force = false } = {}) {
         client: 'x-mcp-extension',
         version: chrome.runtime.getManifest()?.version || '0.0.0',
         pairingCode: status.pairingCode || '',
+        xUserId: await xUserId(),
       });
       flushLogsHttp().catch(() => {});
     });
@@ -2106,7 +2450,7 @@ async function connectWebSocket({ force = false } = {}) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
       if (ws && ws.readyState === WebSocket.CLOSED) ws = null;
-      const skipReconnect = !!socket.xgIntentionalClose;
+      const skipReconnect = !!socket.xmcpIntentionalClose;
       vlog('ws_close', {
         skipReconnect,
         generation,
@@ -2146,7 +2490,7 @@ function armKeepAlive() {
     if (!chrome?.alarms?.create) return;
     chrome.alarms.create(KEEP_ALIVE_ALARM, { periodInMinutes: 1 });
   } catch (err) {
-    console.warn('[xgorithm] keep-alive alarm unavailable', err);
+    console.warn('[xmcp] keep-alive alarm unavailable', err);
   }
 }
 
@@ -2291,7 +2635,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'xg-keepalive') return;
+  if (port.name !== 'xmcp-keepalive') return;
   keepalivePorts += 1;
   ensureConnected();
   port.onDisconnect.addListener(() => {
@@ -2319,11 +2663,12 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 try {
+  paintBadge();
   armKeepAlive();
   connectWebSocket({ force: false });
   // The previous worker generation may have died mid-compose.
   reapLeftoverWorker().catch(() => {});
   detachStaleDebuggers().catch(() => {});
 } catch (err) {
-  console.error('[xgorithm] service worker boot failed', err);
+  console.error('[xmcp] service worker boot failed', err);
 }

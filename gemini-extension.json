@@ -1,7 +1,7 @@
 {
   "name": "x-mcp",
-  "version": "0.1.3",
-  "description": "Run your X (Twitter) account from your agent: find top posts and reply chances, draft, schedule and post, with your approval before anything goes out. Works through a small Chrome extension in your own logged-in browser, no paid X API.",
+  "version": "0.1.4",
+  "description": "Claude MCP server for X (Twitter): find top posts and reply opportunities, draft, schedule and post, through a small Chrome extension that acts in your own logged-in browser.",
   "mcpServers": {
     "x-mcp": {
       "command": "npx",
