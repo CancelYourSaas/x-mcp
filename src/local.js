@@ -89,6 +89,7 @@ class LocalBackend {
     this.url = 'local';
     this.busy = null; // harvest in progress
     this.timer = null;
+    this.inflight = new Set(); // job ids this process is sending right now
   }
 
   // ---------- extension ----------
@@ -191,7 +192,15 @@ class LocalBackend {
   }
 
   async skip(id) { return { item: this.setJob(id, { status: 'skipped' }) }; }
-  async unschedule(id) { return { item: this.setJob(id, { status: 'draft', scheduledFor: null, missed: false }) }; }
+  async unschedule(id) {
+    return { item: this.doc.update((d) => {
+      const j = this.job(d, id);
+      if (j.status === 'done') throw new Error(`job ${id} was already sent`);
+      if (!['queued', 'error', 'unconfirmed', 'draft'].includes(j.status)) throw new Error(`job ${id} is ${j.status}; only queued, error, unconfirmed or draft jobs can be removed from the queue`);
+      Object.assign(j, { status: 'draft', scheduledFor: null, missed: false, updatedAt: this.now().toISOString() });
+      return { ...j };
+    }) };
+  }
 
   async queueJob(id, { scheduledFor, sendNow } = {}) {
     if (sendNow) return this.sendNow(id);
@@ -250,8 +259,9 @@ class LocalBackend {
   // ---------- sending (through the extension) ----------
   // One X write. The url comes from X's confirmation, else from your replies tab (a post newer than
   // `since`); without either the write counts as unconfirmed.
-  async write(instr, since) {
+  async write(instr, since, id) {
     const r = await this.dispatch(instr, instr.mediaUrls?.length ? SEND_MS + 120e3 : SEND_MS);
+    if (!r.tweetUrl) this.setJob(id, {}); // touch updatedAt so the stale-sending reaper does not take a slow scrape for a dead send
     const url = r.tweetUrl || await this.findOwnPost(instr.text, since, instr.type === 'reply').catch(() => null);
     if (!url) throw Object.assign(new Error(`X took the ${instr.type} but its url was not found on your profile`), { result: { attemptedClick: true } });
     return url;
@@ -272,7 +282,7 @@ class LocalBackend {
           ? { type: 'post', text: j.texts[0], mediaUrls: media, communityId: j.communityId }
           : { type: 'reply', tweetUrl: done[i - 1], text: j.texts[i] };
         try {
-          done.push(await this.write(instr, since));
+          done.push(await this.write(instr, since, id));
         } catch (err) {
           if (done.length) err.result = { attemptedClick: true }; // part 1 is live: never start the thread over
           throw err;
@@ -281,9 +291,9 @@ class LocalBackend {
       }
       return done[0];
     }
-    if (j.mode === 'source-quote') return this.write({ type: 'quote', text: j.text, tweetUrl: j.tweetUrl }, since);
-    if (j.type === 'reply') return this.write({ type: 'reply', text: j.text, tweetUrl: j.tweetUrl, mediaUrls: media }, since);
-    return this.write({ type: 'post', text: j.text, mediaUrls: media, communityId: j.communityId }, since);
+    if (j.mode === 'source-quote') return this.write({ type: 'quote', text: j.text, tweetUrl: j.tweetUrl }, since, id);
+    if (j.type === 'reply') return this.write({ type: 'reply', text: j.text, tweetUrl: j.tweetUrl, mediaUrls: media }, since, id);
+    return this.write({ type: 'post', text: j.text, mediaUrls: media, communityId: j.communityId }, since, id);
   }
 
   // Sends now and waits for X: done (with publishedUrl), error (nothing was sent, may retry) or
@@ -300,6 +310,7 @@ class LocalBackend {
       return { ...x };
     });
     if (!j) return { item: null };
+    this.inflight.add(id);
     try {
       const url = await this.publishJob(id, j);
       const item = this.setJob(id, { status: 'done', sentAt: this.now().toISOString(), publishedUrl: url, error: null });
@@ -314,6 +325,8 @@ class LocalBackend {
       }
       this.setJob(id, { status: 'error', error: String(err.message || err) });
       throw err;
+    } finally {
+      this.inflight.delete(id);
     }
   }
 
@@ -354,6 +367,9 @@ class LocalBackend {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      // A process that died mid-send left jobs in sending: their outcome is unknown.
+      const stale = this.doc.read().jobs.filter((j) => j.status === 'sending' && !this.inflight.has(j.id) && this.now() - new Date(j.updatedAt) > 600e3); // write (up to SEND_MS + 120e3) plus findOwnPost scrapes; updatedAt is touched before findOwnPost
+      for (const j of stale) this.setJob(j.id, { status: 'unconfirmed', error: 'x-mcp stopped while sending; check your profile' });
       if (!(await this.connected())) return;
       const s = this.settingsNow();
       if (s.enabled) {
@@ -374,9 +390,6 @@ class LocalBackend {
   }
 
   start(everyMs = 30e3) {
-    // A process that died mid-send left jobs in sending: their outcome is unknown.
-    const stale = this.doc.read().jobs.filter((j) => j.status === 'sending' && this.now() - new Date(j.updatedAt) > SEND_MS + 180e3);
-    for (const j of stale) this.setJob(j.id, { status: 'unconfirmed', error: 'x-mcp stopped while sending; check your profile' });
     if (!this.timer) this.timer = setInterval(() => this.tick().catch((err) => console.error(`x-mcp scheduler: ${err.message}`)), everyMs);
     this.timer.unref?.();
     return this;
@@ -564,6 +577,7 @@ function createBackend(cfg, { accounts, extension }) {
   const backend = new LocalBackend({ doc: accounts.local, extension, mediaDir: path.join(cfg.dataDir, 'media'), env: cfg.env, ttlMinutes: cfg.cache.ttlMinutes });
   // Only the process that owns the extension socket sends queued posts, so two sessions never send one twice.
   if (extension && !extension.remote) backend.start();
+  else if (extension) extension.onOwner = () => backend.start(); // the owning process went away and this one took the port
   return backend;
 }
 

@@ -60,10 +60,12 @@ function remoteBridge(port) {
     port,
     remote: true,
     connected: async () => {
-      const res = await fetch(`${base}/health`);
-      if (!res.ok) return false;
-      const data = await res.json();
-      return !!data.connected;
+      try {
+        const res = await fetch(`${base}/health`);
+        if (!res.ok) return false;
+        const data = await res.json();
+        return !!data.connected;
+      } catch { return false; } // the owning process is gone
     },
     rejected: async () => {
       const res = await fetch(`${base}/health`).catch(() => null);
@@ -75,6 +77,10 @@ function remoteBridge(port) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ instruction, timeoutMs }),
         signal: AbortSignal.timeout(timeoutMs + 5000),
+      }).catch((err) => {
+        // Connection refused: the owner is gone and nothing was sent. Any other failure may be mid-send: leave it unmarked.
+        if (err.cause?.code === 'ECONNREFUSED') throw Object.assign(new Error(notConnected()), { notSent: true });
+        throw err;
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(data.error || `extension bridge HTTP ${res.status}`), { result: data.result || null, notSent: !!data.notSent });
@@ -84,7 +90,7 @@ function remoteBridge(port) {
   };
 }
 
-function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {}, onProfile = () => {} } = {}) {
+function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {}, onProfile = () => {}, retryMs = 5000 } = {}) {
   const sockets = new Set();
   const pending = new Map();
   let rejected = null; // last extension origin turned away, so status can say why nothing connects
@@ -146,15 +152,17 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
     send(404, { error: 'not found' });
   });
 
-  const wss = new WebSocketServer({ server });
+  // Rejected upgrades never become sockets. The Origin is stamped by the browser; remember another extension's so status can say why.
+  const verifyClient = ({ req }) => {
+    if (isLocal(req.socket.remoteAddress || '') && trustedOrigin(req.headers.origin)) return true;
+    const origin = String(req.headers.origin || '');
+    if (origin.startsWith('chrome-extension://')) rejected = { origin, at: new Date().toISOString() };
+    return false;
+  };
+  const wss = new WebSocketServer({ server, verifyClient });
   wss.on('error', () => {}); // ws re-emits the server's listen error; server.once('error') below handles it (EADDRINUSE: share the running bridge)
-  wss.on('connection', (socket, req) => {
-    if (!isLocal(req.socket.remoteAddress || '') || !trustedOrigin(req.headers.origin)) {
-      const origin = String(req.headers.origin || '');
-      if (origin.startsWith('chrome-extension://')) rejected = { origin, at: new Date().toISOString() };
-      socket.close();
-      return;
-    }
+  wss.on('connection', (socket) => {
+    socket.on('error', () => socket.terminate()); // a malformed frame must not crash the process; ws has already closed it
     sockets.add(socket);
     socket.send(JSON.stringify({ id: 'welcome', paired: true }));
     socket.on('message', (raw) => {
@@ -187,14 +195,29 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
       wss.close();
       server.close();
     };
-    server.once('error', (err) => {
-      if (err.code === 'EADDRINUSE') resolve(remoteBridge(port));
-      else reject(err);
+    let remote = null;
+    let retry = null;
+    server.on('error', (err) => {
+      if (err.code !== 'EADDRINUSE') {
+        if (!remote) return reject(err);
+        return console.error(`x-mcp bridge: ${err.message}`); // stdout is the MCP channel
+      }
+      if (remote) return;
+      // Another process owns the port: share its bridge, and take over (onOwner) if it goes away.
+      remote = remoteBridge(port);
+      remote.close = () => clearInterval(retry);
+      retry = setInterval(() => server.listen(port, host), retryMs);
+      retry.unref();
+      resolve(remote);
     });
-    server.listen(port, host, () => {
+    server.on('listening', () => {
+      clearInterval(retry);
       bridge.port = server.address().port;
-      resolve(bridge);
+      if (!remote) return resolve(bridge);
+      Object.assign(remote, bridge, { remote: false });
+      remote.onOwner?.();
     });
+    server.listen(port, host);
   });
 }
 

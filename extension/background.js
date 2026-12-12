@@ -2002,12 +2002,14 @@ async function runAccountAction(instruction, generation) {
         }
 
         if (instr.type === 'follow') {
-          // The profile's own button names the handle in its aria-label (any UI language); sidebar suggestions do not match.
+          // The profile header's own button names the handle in its aria-label (any UI language); sidebar suggestions and other accounts' buttons do not match.
           const h = instr.handle.toLowerCase();
-          const btn = () => [...document.querySelectorAll('[data-testid$="-follow"], [data-testid$="-unfollow"]')]
-            .find((b) => (b.getAttribute('aria-label') || '').toLowerCase().includes(`@${h}`))
+          const labelHandle = (b) => (b.getAttribute('aria-label') || '').toLowerCase().match(/@(\w+)/)?.[1];
+          const header = () => document.querySelector('main [data-testid="primaryColumn"]') || document.querySelector('main') || document.createElement('div');
+          const btn = () => [...header().querySelectorAll('[data-testid$="-follow"], [data-testid$="-unfollow"]')]
+            .find((b) => labelHandle(b) === h)
             // new layout: aria-label "Follow @x" / "Following @x"
-            || [...document.querySelectorAll('main button[aria-label]')].find((b) => (b.getAttribute('aria-label') || '').toLowerCase().match(/^(follow|following|unfollow|follow back) @(\w+)$/)?.[2] === h);
+            || [...header().querySelectorAll('button[aria-label]')].find((b) => /^(follow|following|unfollow|follow back) @/i.test(b.getAttribute('aria-label') || '') && labelHandle(b) === h);
           const isFollowing = (b) => (b.getAttribute('data-testid') || '').endsWith('-unfollow') || /^(following|unfollow) /i.test(b.getAttribute('aria-label') || '');
           if (!await waitFor(btn, 15000)) return { __error: `No follow button for @${instr.handle} (account missing, suspended or blocked?)` };
           await sleep(2000); // the button renders before X wires it up; an early click is ignored
@@ -2166,13 +2168,13 @@ async function runInstruction(msg) {
   const { [STORAGE_KEYS.enabled]: enabled = true } = await getStorage([STORAGE_KEYS.enabled]);
   if (!enabled) {
     await logAction({ instruction: msg, error: 'Kill switch enabled' });
-    sendWs({ id: msg.id, status: 'error', error: 'Kill switch enabled' });
+    sendWs({ id: msg.id, status: 'error', error: 'Kill switch enabled', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Kill switch enabled' });
     return;
   }
 
   if (!msg.approved && msg.type !== 'ping' && msg.type !== 'noop') {
-    sendWs({ id: msg.id, status: 'error', error: 'Instruction not approved' });
+    sendWs({ id: msg.id, status: 'error', error: 'Instruction not approved', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Instruction not approved' });
     return;
   }
@@ -2180,13 +2182,13 @@ async function runInstruction(msg) {
   const counts = await getDailyCounts();
   if ((msg.type === 'post' || msg.type === 'quote') && counts.posts >= LIMITS.maxPostsPerDay) {
     await logAction({ instruction: msg, error: 'Daily post cap reached' });
-    sendWs({ id: msg.id, status: 'error', error: 'Daily post cap reached' });
+    sendWs({ id: msg.id, status: 'error', error: 'Daily post cap reached', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Daily post cap reached' });
     return;
   }
   if (msg.type === 'reply' && counts.replies >= LIMITS.maxRepliesPerDay) {
     await logAction({ instruction: msg, error: 'Daily reply cap reached' });
-    sendWs({ id: msg.id, status: 'error', error: 'Daily reply cap reached' });
+    sendWs({ id: msg.id, status: 'error', error: 'Daily reply cap reached', result: { attemptedClick: false, submitted: false } });
     vlog('instruction_blocked', { id: msg.id, error: 'Daily reply cap reached' });
     return;
   }

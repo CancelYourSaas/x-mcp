@@ -224,3 +224,28 @@ test('scheduler: one post per tick, and posts more than 6h late are flagged miss
   await t.client.tick();
   assert.deepEqual(t.extension.sent.map((i) => i.text), ['noon one', 'morning one']);
 });
+
+test('unschedule refuses sent and sending jobs, and takes unconfirmed ones back to draft', async () => {
+  const t = setup();
+  const put = (id, status) => t.client.doc.update((d) => { d.jobs.push({ id, type: 'post', status, text: id, updatedAt: NOW.toISOString() }); });
+  put('d', 'done'); put('s', 'sending'); put('u', 'unconfirmed'); put('q', 'queued');
+  await assert.rejects(t.core.removeFromQueue({ jobId: 'd' }), /already sent/);
+  await assert.rejects(t.core.removeFromQueue({ jobId: 's' }), /sending/);
+  assert.equal((await t.core.removeFromQueue({ jobId: 'u' })).status, 'draft');
+  assert.equal((await t.core.removeFromQueue({ jobId: 'q' })).status, 'draft');
+  const status = Object.fromEntries((await t.client.jobs()).items.map((j) => [j.id, j.status]));
+  assert.deepEqual(status, { d: 'done', s: 'sending', u: 'draft', q: 'draft' });
+});
+
+test('tick marks a stale sending job unconfirmed, but not one this process is still sending', async () => {
+  const t = setup();
+  const old = new Date(NOW.getTime() - 3600e3).toISOString();
+  t.client.doc.update((d) => {
+    d.jobs.push({ id: 'dead', type: 'post', status: 'sending', text: 'a', updatedAt: old });
+    d.jobs.push({ id: 'live', type: 'post', status: 'sending', text: 'b', updatedAt: old });
+  });
+  t.client.inflight.add('live');
+  await t.client.tick();
+  const status = Object.fromEntries((await t.client.jobs()).items.map((j) => [j.id, j.status]));
+  assert.deepEqual(status, { dead: 'unconfirmed', live: 'sending' });
+});

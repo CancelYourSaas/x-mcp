@@ -223,3 +223,16 @@ test('rules are attached to previews and writing_rules, read fresh each call; th
     await t.close();
   }
 });
+
+test('the MCP server reports the package.json version', async () => {
+  const m = await connect();
+  assert.equal(m.client.getServerVersion().version, require('../package.json').version);
+  await m.close();
+});
+
+test('the extension marks early rejections as never clicked, so a never-sent job is not left unconfirmed', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'extension', 'background.js'), 'utf8');
+  for (const error of ['Kill switch enabled', 'Instruction not approved', 'Daily post cap reached', 'Daily reply cap reached']) {
+    assert.ok(src.includes(`error: '${error}', result: { attemptedClick: false, submitted: false }`), error);
+  }
+});

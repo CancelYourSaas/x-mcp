@@ -85,3 +85,45 @@ test('only x-mcp\'s own extension (pinned id) may connect; web pages and other e
   ok.close();
   bridge.close();
 });
+
+test('when the owning process is gone, a remote bridge says not connected and dispatch fails as not sent', async () => {
+  const first = await createExtensionBridge({ port: 0 });
+  const second = await createExtensionBridge({ port: first.port, retryMs: 60000 });
+  first.close();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(await second.connected(), false);
+  await assert.rejects(second.dispatch({ type: 'post', text: 'hi' }), (err) => err.notSent === true);
+  second.close();
+});
+
+test('a remote bridge takes over the port when the owner goes away and then calls onOwner', async () => {
+  const first = await createExtensionBridge({ port: 0 });
+  const second = await createExtensionBridge({ port: first.port, retryMs: 20 });
+  assert.equal(second.remote, true);
+  let owned = false;
+  second.onOwner = () => { owned = true; };
+  first.close();
+  await waitFor(() => owned);
+  assert.equal(second.remote, false);
+  const socket = new WebSocket(`ws://127.0.0.1:${first.port}`);
+  await new Promise((r) => socket.once('open', r));
+  await waitFor(() => second.connected());
+  socket.close();
+  second.close();
+});
+
+test('a malformed websocket frame does not crash the bridge, and a refused origin is never upgraded', async () => {
+  const bridge = await createExtensionBridge({ port: 0 });
+  const { EXTENSION_ID } = require('../src/bridge');
+  const ok = new WebSocket(`ws://127.0.0.1:${bridge.port}`, { origin: `chrome-extension://${EXTENSION_ID}` });
+  await new Promise((r) => ok.once('open', r));
+  const closed = new Promise((r) => ok.once('close', r));
+  // masked text frame holding one invalid UTF-8 byte (0xff)
+  const mask = [1, 2, 3, 4];
+  ok._socket.write(Buffer.from([0x81, 0x81, ...mask, 0xff ^ mask[0]]));
+  await closed;
+  const bad = new WebSocket(`ws://127.0.0.1:${bridge.port}`, { origin: 'https://evil.example' });
+  const err = await new Promise((r) => { bad.once('error', r); bad.once('open', () => r(null)); });
+  assert.match(err.message, /401/);
+  bridge.close();
+});
