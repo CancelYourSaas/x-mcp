@@ -249,3 +249,33 @@ test('tick marks a stale sending job unconfirmed, but not one this process is st
   const status = Object.fromEntries((await t.client.jobs()).items.map((j) => [j.id, j.status]));
   assert.deepEqual(status, { dead: 'unconfirmed', live: 'sending' });
 });
+
+test('candidate ids from tool input never reach Object.prototype', async () => {
+  const t = setup();
+  for (const id of ['__proto__', 'constructor', 'toString']) {
+    await assert.rejects(t.client.ignore(id), /not found/);
+    await assert.rejects(t.client.replyDraft(id), /not found/);
+  }
+  assert.equal(Object.prototype.status, undefined);
+});
+
+test('harvest skips candidate keys that are not status ids', async () => {
+  const t = setup({ scrape_feed: () => ({ candidates: [{ tweetUrl: '__proto__', author: '@a', text: 'x' }, { tweetUrl: 'https://x.com/a/status/9', author: '@a', text: 'ok' }] }) });
+  await t.core.addCommunity({ url: 'https://x.com/i/communities/4444444444444444444', label: 'Build in Public' });
+  await t.core.topPosts({ group: 'buildinpublic' });
+  assert.deepEqual(Object.keys(t.client.doc.read().candidates), ['9']);
+});
+
+test('my_following rejects a malformed handle; no handle means your own account', async () => {
+  const t = setup({ following_list: () => ({ following: [] }), profile_stats: () => ({ handle: 'me' }) });
+  await assert.rejects(t.core.myFollowing({ handle: '../evil' }), /handle must be an X username/);
+  await assert.rejects(t.core.myFollowing({ handle: 'a'.repeat(16) }), /handle must be an X username/);
+  assert.equal(t.extension.sent.length, 0);
+  await t.core.myFollowing({});
+  await t.core.myFollowing({ handle: '@bob', refresh: true });
+  assert.equal(t.extension.sent.at(-1).handle, 'bob');
+  await t.core.myFollowing({ handle: '  @bob  ', refresh: true });
+  assert.equal(t.extension.sent.at(-1).handle, 'bob');
+  await t.core.myFollowing({ handle: '   ', refresh: true });
+  assert.equal(t.extension.sent.at(-1).handle, 'me', 'whitespace-only = own account');
+});

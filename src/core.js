@@ -435,7 +435,9 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     // Accounts you (or handle) follow, cached for the scrape TTL; refresh rescrapes.
     async myFollowing({ handle, refresh = false, max = 1000, search } = {}) {
       if (!client.local) throw new Error('my_following needs the local backend');
-      const r = await client.following({ handle, refresh, max });
+      const who = String(handle || '').trim().replace(/^@/, ''); // whitespace-only = your own account
+      if (who && !HANDLE.test(who)) throw new Error(`handle must be an X username like @name (1-15 letters, digits, underscore), got ${JSON.stringify(String(handle).slice(0, 40))}`);
+      const r = await client.following({ handle: who || undefined, refresh, max });
       const needle = String(search || '').trim().toLowerCase();
       const rows = needle ? r.following.filter((f) => `${f.handle} ${f.name}`.toLowerCase().includes(needle)) : r.following;
       return { handle: r.handle, source: r.source, scrapedAt: r.scrapedAt, count: r.following.length, ...(needle ? { matches: rows.length } : {}), following: rows };

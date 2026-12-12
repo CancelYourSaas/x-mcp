@@ -433,6 +433,7 @@ class LocalBackend {
       if (r.profile?.handle && kind === 'profile') d.profile.handle = cleanHandle(r.profile.handle);
       for (const it of items) {
         const id = tweetKey(it.url);
+        if (!/^\d+$/.test(id)) continue; // status ids are digits; never a key like __proto__
         const old = d.candidates[id];
         d.candidates[id] = { id, source, group, status: old?.status || 'new', author: it.author, text: it.text, tweetUrl: it.url, metrics: it.metrics, harvestedAt: scrapedAt };
       }
@@ -459,7 +460,7 @@ class LocalBackend {
 
   async ignore(id) {
     this.doc.update((d) => {
-      const c = d.candidates[id] || Object.values(d.candidates).find((x) => x.id === id);
+      const c = (Object.hasOwn(d.candidates, id) && d.candidates[id]) || Object.values(d.candidates).find((x) => x.id === id);
       if (!c) throw new Error(`candidate ${id} not found`);
       c.status = 'ignored';
     });
@@ -468,7 +469,8 @@ class LocalBackend {
 
   // A reply draft written by the Claude CLI in your tone; nothing is sent.
   async replyDraft(candidateId, tone) {
-    const c = this.doc.read().candidates[candidateId];
+    const cands = this.doc.read().candidates;
+    const c = Object.hasOwn(cands, candidateId) ? cands[candidateId] : undefined;
     if (!c) throw new Error(`candidate ${candidateId} not found (ids come from reply_opportunities or top_posts)`);
     const s = this.settingsNow();
     const v = (await this.voice()).voice;

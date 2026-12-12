@@ -1857,6 +1857,7 @@ async function runAccountAction(instruction, generation) {
     instruction.profileUrl = url;
     if (instruction.type === 'following_list') instruction.handle = url.split('/').pop();
   }
+  if ((instruction.type === 'following_list' || instruction.type === 'follow') && !/^[A-Za-z0-9_]{1,15}$/.test(String(instruction.handle))) throw new Error('Invalid X handle');
   const mediaFiles = instruction.type === 'update_avatar' ? await fetchMediaFiles(instruction.mediaUrls) : null;
   if (instruction.type === 'update_avatar' && !mediaFiles?.length) throw new Error('Could not load the avatar image');
   // One post: its status page. Several: the profile once, deleting in place (no page load per post).
