@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "x": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@cancelyoursaas/x-mcp@0.1.3"
+      ]
+    }
+  }
+}

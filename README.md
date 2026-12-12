@@ -110,6 +110,14 @@ npm test
 
 `node --test` with a fake extension, a fake dashboard server and a fake `claude` binary; no network.
 
+## Install as a Claude plugin
+
+The `plugin/` folder is a Claude plugin bundle (`plugin/.claude-plugin/plugin.json` and `plugin/.mcp.json`). Installing it registers this server as `x`, started with `npx -y @cancelyoursaas/x-mcp@0.1.3`. The version is pinned to the release the plugin was published with. It needs Node 20+ and the Chrome extension (see Extension). Load the extension separately; the plugin cannot install it.
+
+The plugin folder is not part of the npm package and adds no hooks, commands or settings of its own.
+
+What it runs and contacts. The plugin runs the npm package above. The server listens on `127.0.0.1:3961` for the Chrome extension, which accepts only that extension; every read and write on X happens in your own logged-in browser through the extension, and the server itself never calls X. Posting, replying, liking, following and deleting tools return a preview unless `confirm: true` is passed, and while the MCP process runs, queued posts that are due are sent on a 30-second check (set `enabled` off in settings to stop it). Drafting runs your local `claude` CLI without tools and forwards your `ANTHROPIC*` and `CLAUDE*` environment variables to it. State is kept in `~/.x-mcp`. The extension requests the debugger, cookies, tabs, scripting, storage and alarms permissions on x.com and twitter.com; it reads only the `twid` cookie, to learn your X user id. The server has no telemetry.
+
 ## License
 
 [MIT](LICENSE). Free to use, change and share.
