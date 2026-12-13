@@ -405,9 +405,10 @@ class LocalBackend {
         const lastReply = Math.max(0, ...this.doc.read().jobs.filter((j) => j.type === 'reply' && j.startedAt).map((j) => Date.parse(j.startedAt)));
         const next = due.find((j) => !late.includes(j) && !(j.gapMinutes && now - lastReply < j.gapMinutes * 60e3 - 5e3));
         if (next) await this.sendNow(next.id, { due: true }).catch(() => {}); // the outcome is stored on the job
-        // Three spaced replies in a row that failed (blocked, rate limited): hold the rest instead of hammering X.
+        // Three spaced replies in a row that did not send: hold the rest instead of hammering X. 'unconfirmed' does
+        // not count: the click went out, and the url lookup misses often enough to halt a healthy batch.
         const tried = this.doc.read().jobs.filter((j) => j.gapMinutes && j.startedAt && j.status !== 'sending').sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1)).slice(0, 3);
-        if (next?.gapMinutes && tried.length === 3 && tried.every((j) => j.status !== 'done')) {
+        if (next?.gapMinutes && tried.length === 3 && tried.every((j) => j.status === 'error')) {
           for (const j of this.doc.read().jobs.filter((x) => x.gapMinutes && x.status === 'queued')) this.setJob(j.id, { status: 'error', error: 'held: the last 3 replies failed; check your profile, then send_now or reschedule' });
         }
       }
