@@ -25,7 +25,7 @@ async function connect(seed, env, mcpOpts) {
 const EXPECTED = [
   'top_posts', 'reply_opportunities', 'queue', 'calendar', 'stats', 'projects', 'harvest_status',
   'harvest_communities', 'harvest_sources', 'draft_reply', 'create_drafts', 'generate_batch', 'edit_draft', 'ignore_candidate', 'upsert_project',
-  'send_reply', 'schedule_posts', 'post_all_queued', 'send_now', 'reschedule', 'remove_from_queue',
+  'send_reply', 'schedule_replies', 'schedule_posts', 'post_all_queued', 'send_now', 'reschedule', 'remove_from_queue',
   'my_latest_posts', 'post', 'reply', 'quote', 'post_thread', 'follow', 'unfollow', 'delete_post', 'update_bio', 'update_avatar', 'join_community', 'followers', 'reload_extension',
   'sources', 'source_posts', 'add_source', 'remove_source', 'settings', 'update_settings',
   'writing_rules', 'communities', 'add_community', 'remove_community', 'discover_communities', 'cache_stats', 'clear_cache', 'search_posts', 'my_replies',

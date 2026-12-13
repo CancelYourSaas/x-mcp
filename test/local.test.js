@@ -35,6 +35,7 @@ function setup(answers) {
   const extension = fakeExtension(answers);
   const client = new LocalBackend({
     doc: createDoc(path.join(dir, 'local.json')), extension, mediaDir: path.join(dir, 'media'), now: () => clock.now,
+    lookupRetryMs: 0,
     generate: async ({ user }) => ({ text: `Nice point about ${user.split('\n')[1]}` }),
   });
   const cache = createCache({ file: path.join(dir, 'cache.json'), ttlMinutes: 1440, now: () => clock.now });
@@ -313,4 +314,39 @@ test('my_following rejects a malformed handle; no handle means your own account'
   assert.equal(t.extension.sent.at(-1).handle, 'bob');
   await t.core.myFollowing({ handle: '   ', refresh: true });
   assert.equal(t.extension.sent.at(-1).handle, 'me', 'whitespace-only = own account');
+});
+
+test('schedule_replies: preview queues nothing; due replies go out one per gap, even after a pause', async () => {
+  const t = setup();
+  const replies = [1, 2, 3].map((n) => ({ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }));
+  assert.equal((await t.core.scheduleReplies({ replies })).status, 'preview');
+  assert.equal((await t.core.queue()).count, 0);
+  await assert.rejects(t.core.scheduleReplies({ replies: [replies[0], replies[0]] }), /twice/);
+  await t.core.scheduleReplies({ replies, everyMinutes: 5, confirm: true });
+  await assert.rejects(t.core.scheduleReplies({ replies }), /already replied/);
+  const sentAt = async (minute) => { t.clock.now = new Date(NOW.getTime() + minute * 60e3); await t.client.tick(); return t.extension.sent.length; };
+  assert.equal(await sentAt(30), 1, 'all three are overdue, only one goes');
+  assert.equal(await sentAt(31), 1);
+  assert.equal(await sentAt(35), 2);
+  assert.equal(await sentAt(40), 3);
+});
+
+test('schedule_replies: failed sends show in the queue and stop the batch; bulk send skips spaced replies', async () => {
+  const t = setup({ reply: () => { throw Object.assign(new Error('blocked'), { notSent: true }); } });
+  const replies = [1, 2, 3, 4, 5].map((n) => ({ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }));
+  await t.core.scheduleReplies({ replies, confirm: true });
+  assert.equal((await t.core.postAllQueued({ confirm: false })).status, 'nothing');
+  for (let m = 1; m <= 40; m += 5) { t.clock.now = new Date(NOW.getTime() + m * 60e3); await t.client.tick(); }
+  assert.equal(t.extension.sent.length, 3);
+  const q = await t.core.queue();
+  assert.equal(q.count, 0);
+  assert.equal(q.failed.length, 5);
+});
+
+test('schedule_replies: a second batch starts after the first', async () => {
+  const t = setup();
+  const one = (n) => ({ replies: [{ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }], confirm: true });
+  const a = await t.core.scheduleReplies(one(1));
+  const b = await t.core.scheduleReplies(one(2));
+  assert.equal(Date.parse(b.scheduled[0].at) - Date.parse(a.scheduled[0].at), 5 * 60e3);
 });

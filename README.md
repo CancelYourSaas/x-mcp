@@ -72,6 +72,7 @@ Publishing and acting as you (all need `confirm: true`; without it they return a
 | Tool | Example prompt |
 |---|---|
 | `post {text, images?, community?, at?}` | "Post this now" / "Post this tomorrow 09:00" |
+| `schedule_replies {replies, everyMinutes?, startAt?}` | "Reply to these 10, five minutes apart" (keeps sending after the chat closes if `npm start` is running) |
 | `post_thread {parts, images?, at?}` | "Post this thread: ..." (each part replies to the one before) |
 | `reply {tweetUrl, text, images?}` / `quote {tweetUrl, text, at?, draft?}` | "Reply to https://x.com/a/status/1: ..." |
 | `repost {tweetUrl, undo?}` / `like {tweetUrl, undo?}` | "Repost that", "Unlike that" |

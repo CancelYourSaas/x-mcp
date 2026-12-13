@@ -756,12 +756,15 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
 
     async queue() {
       const { items } = await client.scheduled({ status: 'active' });
+      const failed = (await client.jobs()).items
+        .filter((j) => ['error', 'unconfirmed'].includes(j.status) && now() - new Date(j.updatedAt) < 86400e3)
+        .map((j) => ({ id: j.id, type: j.type, status: j.status, targetUrl: j.tweetUrl || null, error: j.error || null }));
       const out = items.map((j) => ({
         id: j.id, type: j.type, status: j.status, text: j.text, scheduledFor: j.scheduledFor || null,
         targetUrl: j.tweetUrl || null, project: projectOf(j.id),
         ...(j.missed ? { missed: 'x-mcp was not running at this time: reschedule or send_now it' } : {}), ...(j.error ? { error: j.error } : {}),
       }));
-      return { count: out.length, items: out };
+      return { count: out.length, items: out, ...(failed.length ? { failed } : {}) };
     },
 
     async calendar({ from, to }) {
@@ -870,6 +873,39 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       return { status: 'scheduled', count: scheduled.length, scheduled };
     },
 
+    // Queues replies `everyMinutes` apart; the scheduler sends them while any x-mcp process runs.
+    async scheduleReplies({ replies, everyMinutes = 5, startAt, confirm = false }) {
+      if (!client.local) throw new Error('schedule_replies needs the local backend');
+      const queuedEnd = Math.max(0, ...(await client.scheduled({ type: 'reply' })).items.filter((j) => j.gapMinutes).map((j) => Date.parse(j.scheduledFor) + everyMinutes * 60e3));
+      const start = Math.max(Date.parse(parseWhen(startAt) || new Date(now().getTime() + 60e3).toISOString()), queuedEnd);
+      const seen = new Set();
+      const items = [];
+      for (const [i, r] of replies.entries()) {
+        const url = statusUrl(r.tweetUrl);
+        const g = checkText(r.text);
+        if (!g.ok) throw new Error(`reply ${i + 1}: ${g.error}`);
+        if (seen.has(tweetKey(url))) throw new Error(`reply ${i + 1}: ${url} is in this list twice`);
+        seen.add(tweetKey(url));
+        await assertNotReplied(url);
+        items.push({ tweetUrl: url, text: r.text, at: new Date(start + i * everyMinutes * 60e3).toISOString() });
+      }
+      if (!confirm) {
+        return { status: 'preview', count: items.length, replies: items, instruction: `${CONFIRM} This will queue ${items.length} replies on X, ${everyMinutes} minutes apart.` };
+      }
+      const scheduled = [];
+      try {
+        for (const it of items) {
+          const item = await createVerified({ type: 'reply', text: it.text, tweetUrl: it.tweetUrl });
+          await client.queueJob(item.id, { scheduledFor: it.at, gapMinutes: everyMinutes });
+          scheduled.push({ jobId: item.id, ...it });
+        }
+      } catch (err) {
+        throw new Error(`scheduled ${scheduled.length} of ${items.length} before failing: ${err.message}`);
+      }
+      const off = (await client.settings()).enabled === false;
+      return { status: 'scheduled', count: scheduled.length, scheduled, note: `${off ? 'Automation is OFF: nothing is sent until you set enabled:true. ' : ''}Sent while x-mcp runs and Chrome is open with the computer awake.` };
+    },
+
     async sendReply({ jobId, confirm = false, longForm = false, allowRepeat = false }) {
       const job = await findJob(jobId);
       if (job.type !== 'reply') throw new Error(`job ${jobId} is not a reply (type ${job.type}); use send_now for posts`);
@@ -899,7 +935,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
 
     async postAllQueued({ confirm = false, longForm = false, type, ids, previewToken: given } = {}) {
       const { items } = await client.scheduled({ status: 'active' });
-      const queued = items.filter((j) => j.status === 'queued' && (!type || j.type === type));
+      const queued = items.filter((j) => j.status === 'queued' && !j.gapMinutes && (!type || j.type === type)); // spaced replies keep their schedule
       if (!queued.length) return { status: 'nothing', count: 0, message: 'The queue is empty: nothing to post.' };
       for (const j of queued) {
         const g = checkText(j.text, { longForm });

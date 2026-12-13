@@ -83,8 +83,8 @@ const cleanHandle = (h) => String(h || '').trim().replace(/^@+/, '');
 
 class LocalBackend {
   // doc: createDoc() or a stand-in that follows the current account; mediaDir: where uploaded media is kept.
-  constructor({ doc, extension = null, mediaDir, env = process.env, now = () => new Date(), generate = runClaude, ttlMinutes = 1440 }) {
-    Object.assign(this, { doc, extension, mediaDir, env, now, generate, ttlMinutes });
+  constructor({ doc, extension = null, mediaDir, env = process.env, now = () => new Date(), generate = runClaude, ttlMinutes = 1440, lookupRetryMs = 20000 }) {
+    Object.assign(this, { doc, extension, mediaDir, env, now, generate, ttlMinutes, lookupRetryMs });
     this.local = true;
     this.url = 'local';
     this.busy = null; // harvest in progress
@@ -197,14 +197,14 @@ class LocalBackend {
       const j = this.job(d, id);
       if (j.status === 'done') throw new Error(`job ${id} was already sent`);
       if (!['queued', 'error', 'unconfirmed', 'draft'].includes(j.status)) throw new Error(`job ${id} is ${j.status}; only queued, error, unconfirmed or draft jobs can be removed from the queue`);
-      Object.assign(j, { status: 'draft', scheduledFor: null, missed: false, updatedAt: this.now().toISOString() });
+      Object.assign(j, { status: 'draft', scheduledFor: null, gapMinutes: null, missed: false, updatedAt: this.now().toISOString() });
       return { ...j };
     }) };
   }
 
-  async queueJob(id, { scheduledFor, sendNow } = {}) {
+  async queueJob(id, { scheduledFor, sendNow, gapMinutes } = {}) {
     if (sendNow) return this.sendNow(id);
-    return { item: this.setJob(id, { status: 'queued', scheduledFor: scheduledFor || this.nextSlot(), error: null, missed: false }) };
+    return { item: this.setJob(id, { status: 'queued', scheduledFor: scheduledFor || this.nextSlot(), error: null, missed: false, ...(gapMinutes ? { gapMinutes } : {}) }) };
   }
 
   // Next free slot: postsPerDay evenly spread over the post window, skipping days that are full.
@@ -262,7 +262,9 @@ class LocalBackend {
   async write(instr, since, id) {
     const r = await this.dispatch(instr, instr.mediaUrls?.length ? SEND_MS + 120e3 : SEND_MS);
     if (!r.tweetUrl) this.setJob(id, {}); // touch updatedAt so the stale-sending reaper does not take a slow scrape for a dead send
-    const url = r.tweetUrl || await this.findOwnPost(instr.text, since, instr.type === 'reply', instr.tweetUrl).catch(() => null);
+    const find = () => this.findOwnPost(instr.text, since, instr.type === 'reply', instr.tweetUrl).catch(() => null);
+    let url = r.tweetUrl || await find();
+    if (!url) { await new Promise((res) => setTimeout(res, this.lookupRetryMs)); url = await find(); }
     if (!url) throw Object.assign(new Error(`X took the ${instr.type} but its url was not found on your profile`), { result: { attemptedClick: true } });
     return url;
   }
@@ -305,7 +307,12 @@ class LocalBackend {
       if (x.status === 'sending') throw new Error(`job ${id} is already being sent`);
       if (x.status === 'done') throw new Error(`job ${id} was already sent`);
       if (x.status === 'unconfirmed') throw new Error(`job ${id} is unconfirmed: check your profile first, then remove_from_queue it to send it again on purpose`);
+      if (due && x.gapMinutes && d.jobs.some((o) => o.id !== id && o.type === 'reply' && ['sending', 'done', 'unconfirmed'].includes(o.status) && tweetKey(o.tweetUrl) === tweetKey(x.tweetUrl))) {
+        x.status = 'skipped';
+        return null;
+      }
       x.status = 'sending';
+      x.startedAt = this.now().toISOString();
       x.updatedAt = this.now().toISOString();
       return { ...x };
     });
@@ -393,8 +400,16 @@ class LocalBackend {
         const due = this.doc.read().jobs.filter((j) => j.status === 'queued' && !j.missed && j.scheduledFor && new Date(j.scheduledFor) <= now);
         const late = due.filter((j) => now - new Date(j.scheduledFor) > 6 * 3600e3);
         for (const j of late) this.setJob(j.id, { missed: true });
-        const next = due.find((j) => !late.includes(j));
+        // Replies that piled up (computer asleep, x-mcp off) keep their spacing instead of going out together.
+        // ponytail: 5s slack for timer jitter; only this process version enforces it.
+        const lastReply = Math.max(0, ...this.doc.read().jobs.filter((j) => j.type === 'reply' && j.startedAt).map((j) => Date.parse(j.startedAt)));
+        const next = due.find((j) => !late.includes(j) && !(j.gapMinutes && now - lastReply < j.gapMinutes * 60e3 - 5e3));
         if (next) await this.sendNow(next.id, { due: true }).catch(() => {}); // the outcome is stored on the job
+        // Three spaced replies in a row that failed (blocked, rate limited): hold the rest instead of hammering X.
+        const tried = this.doc.read().jobs.filter((j) => j.gapMinutes && j.startedAt && j.status !== 'sending').sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1)).slice(0, 3);
+        if (next?.gapMinutes && tried.length === 3 && tried.every((j) => j.status !== 'done')) {
+          for (const j of this.doc.read().jobs.filter((x) => x.gapMinutes && x.status === 'queued')) this.setJob(j.id, { status: 'error', error: 'held: the last 3 replies failed; check your profile, then send_now or reschedule' });
+        }
       }
       const h = this.doc.read().harvest;
       const ago = (at) => (at ? this.now() - new Date(at) : Infinity);
