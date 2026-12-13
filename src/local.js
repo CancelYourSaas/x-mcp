@@ -257,12 +257,12 @@ class LocalBackend {
   }
 
   // ---------- sending (through the extension) ----------
-  // One X write. The url comes from X's confirmation, else from your replies tab (a post newer than
-  // `since`); without either the write counts as unconfirmed.
+  // One X write. The url comes from X's confirmation, else from findOwnPost (the replied-to thread or
+  // your profile, a post newer than `since`); without either the write counts as unconfirmed.
   async write(instr, since, id) {
     const r = await this.dispatch(instr, instr.mediaUrls?.length ? SEND_MS + 120e3 : SEND_MS);
     if (!r.tweetUrl) this.setJob(id, {}); // touch updatedAt so the stale-sending reaper does not take a slow scrape for a dead send
-    const url = r.tweetUrl || await this.findOwnPost(instr.text, since, instr.type === 'reply').catch(() => null);
+    const url = r.tweetUrl || await this.findOwnPost(instr.text, since, instr.type === 'reply', instr.tweetUrl).catch(() => null);
     if (!url) throw Object.assign(new Error(`X took the ${instr.type} but its url was not found on your profile`), { result: { attemptedClick: true } });
     return url;
   }
@@ -330,23 +330,39 @@ class LocalBackend {
     }
   }
 
-  // Your post or reply with this text that is newer than `since` (ms), read off your profile and replies tabs.
-  async findOwnPost(text, since, reply = false) {
+  // Your post or reply with this text that is newer than `since` (ms). A reply is looked up in the thread
+  // it answers first: X leaves replies to community posts off your with_replies tab (checked 2026-12-13),
+  // so the tab alone marked every community reply unconfirmed. A post is read off your profile.
+  async findOwnPost(text, since, reply = false, targetUrl = null) {
     const h = await this.ownHandle();
-    const want = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase();
+    // letters and digits only: emoji rendered as images, curly vs straight quotes and spacing never break a
+    // match. Text with no letters or digits (an emoji-only reply) is compared as written, minus spaces.
+    const key = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') || String(s || '').replace(/\s+/g, '');
+    const full = key(text);
+    const want = full.slice(0, 40);
     if (!want) return null;
+    const exact = full.length <= 40; // a short text must match whole: "Yes" is not "Yesterday I…"
     // status ids are snowflakes: (ms - epoch) << 22; allow 60s of clock skew
-    const minId = BigInt(Math.max(0, since - 60e3 - 1288834974657)) << 22n;
-    const pages = [`https://x.com/${h}`, `https://x.com/${h}/with_replies`];
-    if (reply) pages.reverse();
-    for (const searchUrl of pages) {
-      const r = await this.dispatch({ type: 'scrape_feed', searchUrl, profileHandle: h, source: 'voice', maxPages: 1, maxCards: 20 }, SCRAPE_MS);
-      const hit = (r.candidates || []).find((c) => {
-        let newer = false;
-        try { newer = BigInt(tweetKey(c.tweetUrl)) >= minId; } catch { /* not an id */ }
-        return newer && String(c.text || '').replace(/\s+/g, ' ').trim().toLowerCase().startsWith(want);
-      });
-      if (hit) return hit.tweetUrl;
+    let minId = BigInt(Math.max(0, since - 60e3 - 1288834974657)) << 22n;
+    // A reply is always newer than the post it answers: this rules out the target and its ancestors on the
+    // thread page (an earlier part of your own thread can start with the same words).
+    try { const t = BigInt(tweetKey(targetUrl)); if (t >= minId) minId = t + 1n; } catch { /* no target id */ }
+    const pages = reply
+      ? [targetUrl && { searchUrl: targetUrl, maxPages: 2, maxCards: 40 }, { searchUrl: `https://x.com/${h}/with_replies`, maxPages: 1, maxCards: 20 }]
+      : [{ searchUrl: `https://x.com/${h}`, maxPages: 1, maxCards: 20 }, { searchUrl: `https://x.com/${h}/with_replies`, maxPages: 1, maxCards: 20 }];
+    for (const page of pages.filter(Boolean)) {
+      let r;
+      try { // profileHandle keeps only your own cards, also on someone else's thread
+        r = await this.dispatch({ type: 'scrape_feed', ...page, profileHandle: h, source: 'voice' }, SCRAPE_MS);
+      } catch { continue; } // one page failing to load must not skip the next
+      let best = null; // the newest match: two similar replies sent close together must not swap urls
+      for (const c of r.candidates || []) {
+        let id;
+        try { id = BigInt(tweetKey(c.tweetUrl)); } catch { continue; } // not a status id
+        const k = key(c.text);
+        if (id >= minId && (exact ? k === full : k.startsWith(want)) && (!best || id > best.id)) best = { id, url: c.tweetUrl };
+      }
+      if (best) return best.url;
     }
     return null;
   }

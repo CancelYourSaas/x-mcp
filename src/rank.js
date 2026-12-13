@@ -10,6 +10,8 @@ const norm = (h) => String(h || '').trim().replace(/^@+/, '').toLowerCase();
 // "buildinpublic" must match "Build in public": compare lowercase alphanumerics only.
 const gnorm = (g) => String(g || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const sameGroup = (a, b) => gnorm(a) === gnorm(b);
+// group may be one name or a list of aliases (label, id, "Community <id>") from core's resolveTarget.
+const inGroup = (c, group) => [].concat(group).some((g) => sameGroup(c.group, g));
 const tweetKey = (url) => {
   const m = String(url || '').match(/status\/(\d+)/);
   return m ? m[1] : String(url || '').trim().toLowerCase();
@@ -46,7 +48,7 @@ function topPosts(candidates, { period = 'today', group, limit = 10, ownerHandle
   const pool = candidates.filter((c) => {
     if (OWN_SOURCES.has(c.source)) return false;
     if (owner && norm(c.author) === owner) return false;
-    if (group && !sameGroup(c.group, group)) return false;
+    if (group && !inGroup(c, group)) return false;
     const age = ageHours(c.metrics, now);
     return age !== null && age <= maxAge;
   });
@@ -69,7 +71,7 @@ function replyOpportunities(candidates, { topic, group, limit = 10, ownerHandle,
     if (!sources.includes(c.source) || CLOSED.has(c.status)) return false;
     if (inFlight.has(tweetKey(c.tweetUrl))) return false;
     if (owner && norm(c.author) === owner) return false;
-    if (group && !sameGroup(c.group, group)) return false;
+    if (group && !inGroup(c, group)) return false;
     if (needle && !String(c.text || '').toLowerCase().includes(needle)) return false;
     const age = ageHours(c.metrics, now);
     return age !== null && age <= maxAgeHours;
@@ -89,7 +91,7 @@ function searchPosts(candidates, { query, group, days = 30, limit = 10, ownerHan
   const pool = candidates.filter((c) => {
     if (OWN_SOURCES.has(c.source)) return false;
     if (owner && norm(c.author) === owner) return false;
-    if (group && !sameGroup(c.group, group)) return false;
+    if (group && !inGroup(c, group)) return false;
     if (!String(c.text || '').toLowerCase().includes(needle)) return false;
     const age = ageHours(c.metrics, now);
     return age !== null && age <= days * 24;

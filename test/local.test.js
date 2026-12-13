@@ -208,6 +208,41 @@ test('thread: when X shows no link, each part is found on your replies tab befor
   assert.ok(t.extension.sent.some((i) => i.searchUrl === 'https://x.com/me'));
 });
 
+test('a reply X did not confirm is found in the thread it answers (X leaves community replies off with_replies)', async () => {
+  const snow = (ms) => String(BigInt(ms - 1288834974657) << 22n);
+  const mine = { tweetUrl: `https://x.com/me/status/${snow(NOW.getTime() + 1000)}`, author: '@me', text: 'That’s a solid deadline 🎄 go get it' };
+  const target = 'https://x.com/a/status/1';
+  const t = setup({ reply: () => ({}), scrape_feed: (i) => ({ candidates: i.searchUrl === target ? [mine] : [] }) });
+  const r = await t.core.reply({ tweetUrl: target, text: "That's a solid deadline 🎄 go get it", confirm: true });
+  assert.equal(r.url, mine.tweetUrl, 'curly vs straight apostrophe still matches');
+  const scrapes = t.extension.sent.filter((i) => i.type === 'scrape_feed');
+  assert.equal(scrapes[0].searchUrl, target, 'the replied-to thread is read first');
+  assert.equal(scrapes[0].profileHandle, 'me', 'only your own cards are kept');
+
+  // the thread failing to load falls through to the with_replies tab
+  const t2 = setup({ reply: () => ({}), scrape_feed: (i) => { if (i.searchUrl === target) throw new Error('timeout'); return { candidates: [mine] }; } });
+  const r2 = await t2.core.reply({ tweetUrl: target, text: "That's a solid deadline 🎄 go get it", confirm: true });
+  assert.equal(r2.url, mine.tweetUrl);
+});
+
+test('reply lookup never takes the replied-to post, picks the newest match, and matches short and emoji-only text exactly', async () => {
+  const snow = (ms) => String(BigInt(ms - 1288834974657) << 22n);
+  const url = (ms) => `https://x.com/me/status/${snow(ms)}`;
+  const T = NOW.getTime();
+  // own thread: the parent (part 1) starts with the same 40 letters as the reply and is newer than `since`
+  const parent = { tweetUrl: url(T + 500), author: '@me', text: 'The thing most people miss about pricing is anchoring' };
+  const t = setup({ reply: () => ({}), scrape_feed: () => ({ candidates: [parent, { tweetUrl: url(T + 2000), author: '@me', text: 'The thing most people miss about pricing is churn' }, { tweetUrl: url(T + 1000), author: '@me', text: 'The thing most people miss about pricing is churn' }] }) });
+  const r = await t.core.reply({ tweetUrl: parent.tweetUrl, text: 'The thing most people miss about pricing is churn', confirm: true });
+  assert.equal(r.url, url(T + 2000), 'not the parent, and the newest of two matches');
+
+  // short text: "Yes" must not match "Yesterday…"; emoji-only text still matches
+  const t2 = setup({ reply: () => ({}), scrape_feed: () => ({ candidates: [{ tweetUrl: url(T + 1000), author: '@me', text: 'Yesterday I shipped' }] }) });
+  await assert.rejects(t2.core.reply({ tweetUrl: 'https://x.com/a/status/1', text: 'Yes', confirm: true }), /unconfirmed/);
+  const t3 = setup({ reply: () => ({}), scrape_feed: () => ({ candidates: [{ tweetUrl: url(T + 1000), author: '@me', text: '🎉' }] }) });
+  const r3 = await t3.core.reply({ tweetUrl: 'https://x.com/a/status/1', text: '🎉', confirm: true });
+  assert.equal(r3.url, url(T + 1000));
+});
+
 test('scheduler: one post per tick, and posts more than 6h late are flagged missed instead of sent', async () => {
   const t = setup();
   await t.core.schedulePosts({ posts: [{ text: 'morning one', at: '2026-10-01 11:00' }, { text: 'noon one', at: '2026-10-01 12:00' }, { text: 'evening one', at: '2026-10-01 20:00' }], confirm: true });

@@ -106,3 +106,38 @@ test('client uses a long timeout for the live scrape', async () => {
   assert.ok(seen[0] instanceof AbortSignal);
   await t.close();
 });
+
+test('a community asked for by id or url matches posts tagged with its label (regression: "1493…" vs "Community 1493…")', async () => {
+  const label = `Community ${COMM}`; // what add_community stores when no label is given
+  const t = await setup({
+    settings: { communities: [{ id: COMM, label, url: `https://x.com/i/communities/${COMM}` }] },
+    live: { community: { [COMM]: [live('7')] } },
+    candidates: [cand('8', { group: label, metrics: { likes: 3, postedAt: hoursAgo(2) } })],
+  });
+  for (const group of [COMM, `https://x.com/i/communities/${COMM}`, label]) {
+    const r = await t.core.replyOpportunities({ group, limit: 10 });
+    assert.deepEqual(r.opportunities.map((o) => o.id).sort(), ['7', '8'], group);
+    const p = await t.core.topPosts({ period: 'today', group, limit: 10 });
+    assert.deepEqual(p.posts.map((o) => o.id).sort(), ['7', '8'], group);
+  }
+  const s = await t.core.searchPosts({ query: 'post 8', group: COMM });
+  assert.deepEqual(s.posts.map((o) => o.id), ['8']);
+  await t.close();
+});
+
+test('posts harvested before a community got its real label still match it', async () => {
+  const t = await setup({ candidates: [cand('9', { group: `Community ${COMM}` })] }); // the label is now "Build in public"
+  const r = await t.core.replyOpportunities({ group: 'buildinpublic', fresh: false });
+  assert.deepEqual(r.opportunities.map((o) => o.id), ['9']);
+  await t.close();
+});
+
+test('an id or url that is not configured still matches its default "Community <id>" label', async () => {
+  const other = '5555555555555555555';
+  const t = await setup({ candidates: [cand('10', { group: `Community ${other}` })] });
+  for (const group of [other, `https://x.com/i/communities/${other}`]) {
+    const r = await t.core.replyOpportunities({ group, fresh: false });
+    assert.deepEqual(r.opportunities.map((o) => o.id), ['10'], group);
+  }
+  await t.close();
+});

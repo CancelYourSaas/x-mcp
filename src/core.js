@@ -139,12 +139,19 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   const failure = (err) => `live scrape failed (${err.status || 'error'}): ${whyFailed(err)}`;
 
   // The cache key of a community: its id when it is configured in the dashboard, else the normalised name.
+  // `aliases` are every name stored posts of this community may carry: posts are tagged with the label at
+  // scrape time, so filtering must accept the label, the id and the default "Community <id>" label (posts
+  // harvested before the community got a real label still match).
   async function resolveTarget(group) {
+    const name = String(group).trim();
+    const id = name.match(/communities\/(\d+)/)?.[1] || name; // an id, a community url or a name
     try { // "buildinpublic" -> the configured label "Build in public"
-      const hit = ((await client.settings()).communities || []).find((c) => gnorm(c.label) === gnorm(group) || c.id === group);
-      if (hit) return { key: hit.id, label: hit.label || hit.id, arg: hit.label || hit.id };
+      const hit = ((await client.settings()).communities || []).find((c) => c.id === id || (gnorm(name) && gnorm(c.label) === gnorm(name)));
+      if (hit) return { key: hit.id, label: hit.label || hit.id, arg: hit.label || hit.id, aliases: [hit.label || hit.id, hit.id, `Community ${hit.id}`] };
     } catch { /* keep the name as given */ }
-    return { key: `community:${gnorm(group)}`, label: group, arg: group };
+    // not configured (or settings unreachable): a numeric id or community url still matches its default label
+    if (/^\d{10,25}$/.test(id)) return { key: `community:${id}`, label: `Community ${id}`, arg: id, aliases: [name, id, `Community ${id}`] };
+    return { key: `community:${gnorm(name)}`, label: name, arg: name, aliases: [name] };
   }
 
   // Newest data for one target: a cache snapshot younger than the TTL, else a live scrape (saved to
@@ -178,13 +185,16 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   }
 
   // DB candidates + cached posts (+ a cache hit or live scrape of the group when fresh).
+  // `group` in the result is what to filter on: the resolved aliases, never the raw argument (an id
+  // like "1493…" never equals the stored label "Community 1493…").
   async function withFresh(items, { group, fresh, refresh }) {
     const target = group ? await resolveTarget(group) : null;
-    const base = mergeFresh(items, cache.posts(target?.key), group);
-    if (!fresh || !group) return { items: base, meta: { fresh: false, source: 'db' } };
+    const groups = target?.aliases;
+    const base = mergeFresh(items, cache.posts(target?.key), target?.label);
+    if (!fresh || !group) return { items: base, group: groups, meta: { fresh: false, source: 'db' } };
     const r = await loadTarget(target, { kind: 'community', refresh });
-    if (r.error) return { items: base, meta: { fresh: false, stale: true, reason: r.error, source: 'db' } };
-    return { items: r.items ? mergeFresh(base, r.items, target.label) : base, meta: { fresh: true, source: r.source, scrapedAt: r.scrapedAt } };
+    if (r.error) return { items: base, group: groups, meta: { fresh: false, stale: true, reason: r.error, source: 'db' } };
+    return { items: r.items ? mergeFresh(base, r.items, target.label) : base, group: groups, meta: { fresh: true, source: r.source, scrapedAt: r.scrapedAt } };
   }
 
   // ---------- acting like a user: post, reply, quote, thread, follow ----------
@@ -538,7 +548,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     async topPosts({ period = 'today', group, limit = 10, fresh = true, refresh = false } = {}) {
       const [{ items }, owner] = await Promise.all([client.candidates({ limit: 500 }), ownerHandle()]); // group is matched locally (normalised)
       const m = await withFresh(items, { group, fresh, refresh });
-      return { period, ...m.meta, posts: topPosts(m.items, { period, group, limit, ownerHandle: owner, now: now() }) };
+      return { period, ...m.meta, posts: topPosts(m.items, { period, group: m.group, limit, ownerHandle: owner, now: now() }) };
     },
 
     async replyOpportunities({ topic, group, limit = 10, fresh = true, refresh = false } = {}) {
@@ -546,7 +556,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const m = await withFresh(items, { group, fresh, refresh });
       const ledger = store.replies().map((r) => ({ type: 'reply', status: 'done', tweetUrl: r.tweetUrl }));
       const rules = await writingRules({ kind: 'reply' }).catch(() => undefined);
-      return { topic: topic || null, ...m.meta, ...(rules ? { writingRules: rules } : {}), opportunities: replyOpportunities(m.items, { topic, group, limit, ownerHandle: owner, now: now(), jobs: [...jobs, ...ledger] }) };
+      return { topic: topic || null, ...m.meta, ...(rules ? { writingRules: rules } : {}), opportunities: replyOpportunities(m.items, { topic, group: m.group, limit, ownerHandle: owner, now: now(), jobs: [...jobs, ...ledger] }) };
     },
 
     // Replies already sent, newest first: read this before replying so the same post is never hit twice.
@@ -586,7 +596,8 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       if (!String(query || '').trim()) throw new Error('query is required');
       const [{ items }, owner] = await Promise.all([client.candidates({ limit: 500 }), ownerHandle()]);
       const all = mergeFresh(items, cache.posts(), null);
-      return { query, source: 'db', posts: searchPosts(all, { query, group, days, limit, ownerHandle: owner, now: now() }) };
+      const groups = group ? (await resolveTarget(group)).aliases : undefined;
+      return { query, source: 'db', posts: searchPosts(all, { query, group: groups, days, limit, ownerHandle: owner, now: now() }) };
     },
 
     // ---------- local cache ----------
