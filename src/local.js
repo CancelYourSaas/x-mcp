@@ -14,6 +14,7 @@ const DEFAULTS = {
   enabled: true, // the scheduler sends due queued items
   postsPerDay: 3,
   repliesPerDay: 20,
+  maxRepliesPerAuthorPerDay: 2, // soft limit per author; 0 = off
   postWindowStart: '09:00',
   postWindowEnd: '21:00',
   postModes: ['build-in-public'],

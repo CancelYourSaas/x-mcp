@@ -7,8 +7,8 @@ const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
 const { checkText } = require('./guard');
-const { parseAt } = require('./time');
-const { topPosts, replyOpportunities, searchPosts, gnorm, sameGroup, tweetKey, OWN_SOURCES } = require('./rank');
+const { parseAt, localDay } = require('./time');
+const { topPosts, replyOpportunities, searchPosts, gnorm, sameGroup, tweetKey, authorOf, OWN_SOURCES } = require('./rank');
 const { createCache } = require('./cache');
 const { buildCalendar, buildStats } = require('./calendar');
 const { generateBatch } = require('./generate');
@@ -70,7 +70,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     const { items } = await client.jobs();
     const fromJobs = items
       .filter((j) => j.type === 'reply' && ['queued', 'sending', 'done', 'unconfirmed'].includes(j.status) && !known.has(j.id))
-      .map((j) => ({ tweetId: tweetKey(j.tweetUrl), tweetUrl: j.tweetUrl, text: j.text, jobId: j.id, at: j.sentAt || j.updatedAt || null, status: j.status }));
+      .map((j) => ({ tweetId: tweetKey(j.tweetUrl), tweetUrl: j.tweetUrl, text: j.text, jobId: j.id, at: j.sentAt || j.updatedAt || null, when: j.status === 'queued' ? (j.scheduledFor || j.sentAt || j.updatedAt || null) : (j.sentAt || j.updatedAt || null), status: j.status }));
     return [...ledger, ...fromJobs];
   }
 
@@ -83,6 +83,32 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       throw new Error(`already replied to ${tweetUrl} (${prior.length}x, last: ${JSON.stringify(prior[prior.length - 1].text)}). Nothing was sent. Pass allowRepeat:true only if a second reply is really wanted.`);
     }
     return prior;
+  }
+
+  // Soft per-author limit (setting maxRepliesPerAuthorPerDay, default 2, 0 = off): replies sent or queued for one
+  // calendar day to the same author. allowRepeat overrides it, like it does for a second reply to the same post.
+  const authorCap = async () => {
+    const v = (await client.settings().catch(() => ({})))?.maxRepliesPerAuthorPerDay;
+    return Number.isInteger(v) && v >= 0 ? v : 2;
+  };
+  async function authorCounts(exceptJobId) {
+    const counts = new Map();
+    for (const r of await sentReplies()) {
+      const when = r.when || r.at;
+      const a = authorOf(r.tweetUrl);
+      if ((exceptJobId && r.jobId === exceptJobId) || !when || !a) continue;
+      const k = `${localDay(when)}|${a}`;
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    return counts;
+  }
+  async function assertAuthorCap(tweetUrl, { allowRepeat = false, exceptJobId, at, extra } = {}) {
+    const cap = await authorCap();
+    const a = authorOf(tweetUrl);
+    if (!cap || !a || allowRepeat) return;
+    const k = `${localDay(at && !Number.isNaN(Date.parse(at)) ? at : now())}|${a}`;
+    const n = ((await authorCounts(exceptJobId)).get(k) || 0) + (extra?.get(k) || 0);
+    if (n >= cap) throw new Error(`already ${n} repl${n === 1 ? 'y' : 'ies'} to @${a} for ${k.split('|')[0]} (limit ${cap}, setting maxRepliesPerAuthorPerDay). Nothing was sent. Pass allowRepeat:true to override, or change the setting.`);
   }
 
   function recordReply(tweetUrl, text, jobId) {
@@ -267,7 +293,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (community && at) throw new Error('community posts cannot be scheduled with at: send to the community now, or schedule on your wall without community');
     const when = parseWhen(at);
     const comm = community ? await resolveCommunity(community) : null;
-    if (kind === 'reply') await assertNotReplied(tweetUrl, { allowRepeat });
+    if (kind === 'reply') { await assertNotReplied(tweetUrl, { allowRepeat }); await assertAuthorCap(tweetUrl, { allowRepeat, at }); }
     const where = comm ? `in the community ${comm.label}` : when ? `on your timeline at ${when}` : 'on your timeline right now';
     const what = { post: 'post', reply: `reply to ${tweetUrl}`, quote: `quote of ${tweetUrl}`, thread: `${parts.length}-part thread` }[kind];
     const summary = {
@@ -363,6 +389,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   const SETTING_RULES = {
     postsPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
     repliesPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
+    maxRepliesPerAuthorPerDay: { ok: isInt(0, 50), risky: true, hint: 'an integer 0-50: soft limit of replies to one author per day (default 2, 0 = no limit)' },
     enabled: { ok: isBool, risky: true, hint: 'true or false' },
     postWindowStart: { ok: isTime, risky: true, hint: 'HH:mm' },
     postWindowEnd: { ok: isTime, risky: true, hint: 'HH:mm' },
@@ -556,7 +583,11 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const m = await withFresh(items, { group, fresh, refresh });
       const ledger = store.replies().map((r) => ({ type: 'reply', status: 'done', tweetUrl: r.tweetUrl }));
       const rules = await writingRules({ kind: 'reply' }).catch(() => undefined);
-      return { topic: topic || null, ...m.meta, ...(rules ? { writingRules: rules } : {}), opportunities: replyOpportunities(m.items, { topic, group: m.group, limit, ownerHandle: owner, now: now(), jobs: [...jobs, ...ledger] }) };
+      const cap = await authorCap();
+      const today = localDay(now());
+      const used = new Map();
+      for (const [k, n] of await authorCounts()) if (k.startsWith(`${today}|`)) used.set(k.slice(today.length + 1), n);
+      return { topic: topic || null, ...m.meta, ...(rules ? { writingRules: rules } : {}), opportunities: replyOpportunities(m.items, { topic, group: m.group, limit, ownerHandle: owner, now: now(), jobs: [...jobs, ...ledger], perAuthor: { cap, used } }) };
     },
 
     // Replies already sent, newest first: read this before replying so the same post is never hit twice.
@@ -880,6 +911,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const start = Math.max(Date.parse(parseWhen(startAt) || new Date(now().getTime() + 60e3).toISOString()), queuedEnd);
       const seen = new Set();
       const items = [];
+      const planned = new Map();
       for (const [i, r] of replies.entries()) {
         const url = statusUrl(r.tweetUrl);
         const g = checkText(r.text);
@@ -887,7 +919,11 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         if (seen.has(tweetKey(url))) throw new Error(`reply ${i + 1}: ${url} is in this list twice`);
         seen.add(tweetKey(url));
         await assertNotReplied(url);
-        items.push({ tweetUrl: url, text: r.text, at: new Date(start + i * everyMinutes * 60e3).toISOString() });
+        const at = new Date(start + i * everyMinutes * 60e3).toISOString();
+        try { await assertAuthorCap(url, { at, extra: planned }); } catch (err) { throw new Error(`reply ${i + 1}: ${err.message}`); }
+        const pk = `${localDay(at)}|${authorOf(url)}`;
+        planned.set(pk, (planned.get(pk) || 0) + 1);
+        items.push({ tweetUrl: url, text: r.text, at });
       }
       if (!confirm) {
         return { status: 'preview', count: items.length, replies: items, instruction: `${CONFIRM} This will queue ${items.length} replies on X, ${everyMinutes} minutes apart.` };
@@ -911,6 +947,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       if (job.type !== 'reply') throw new Error(`job ${jobId} is not a reply (type ${job.type}); use send_now for posts`);
       assertSendable(job);
       await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId });
+      await assertAuthorCap(job.tweetUrl, { allowRepeat, exceptJobId: jobId });
       const g = checkText(job.text, { longForm });
       if (!g.ok) throw new Error(g.error);
       const reply = { text: job.text, targetUrl: job.tweetUrl || null };
@@ -923,7 +960,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     async sendNow({ jobId, confirm = false, longForm = false, allowRepeat = false }) {
       const job = await findJob(jobId);
       assertSendable(job);
-      if (job.type === 'reply') await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId });
+      if (job.type === 'reply') { await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId }); await assertAuthorCap(job.tweetUrl, { allowRepeat, exceptJobId: jobId }); }
       const g = checkText(job.text, { longForm });
       if (!g.ok) throw new Error(g.error);
       const post = { type: job.type, text: job.text, targetUrl: job.tweetUrl || null };

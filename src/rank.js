@@ -55,7 +55,10 @@ function topPosts(candidates, { period = 'today', group, limit = 10, ownerHandle
   return rank(pool, now).slice(0, limit).map((c, i) => ({ rank: i + 1, ...shape(c, now) }));
 }
 
-function replyOpportunities(candidates, { topic, group, limit = 10, ownerHandle, now = new Date(), maxAgeHours = 48, sources = ['community'], jobs = [] } = {}) {
+// Lower-case handle from a status url (x.com/<handle>/status/<id>), or ''.
+const authorOf = (url) => (String(url || '').match(/(?:x|twitter)\.com\/([^/?#]+)\/status\//i) || [])[1]?.toLowerCase() || '';
+
+function replyOpportunities(candidates, { topic, group, limit = 10, ownerHandle, now = new Date(), maxAgeHours = 48, sources = ['community'], jobs = [], perAuthor = null } = {}) {
   const owner = norm(ownerHandle);
   const needle = String(topic || '').trim().toLowerCase();
   // reply jobs by target tweet: queued/sending/done close the opportunity, a draft is surfaced
@@ -78,7 +81,19 @@ function replyOpportunities(candidates, { topic, group, limit = 10, ownerHandle,
   });
   // 'suggested' = kept by the dashboard's AI filter: best first, then velocity
   pool.sort((a, b) => (b.status === 'suggested') - (a.status === 'suggested') || velocity(b.metrics, now) - velocity(a.metrics, now));
-  return pool.slice(0, limit).map((c, i) => {
+  // soft per-author daily limit: perAuthor = { cap, used: Map(handle -> replies already today) }
+  let list = pool;
+  if (perAuthor && perAuthor.cap > 0) {
+    const taken = new Map();
+    list = pool.filter((c) => {
+      const a = authorOf(c.tweetUrl) || norm(c.author);
+      const n = (perAuthor.used.get(a) || 0) + (taken.get(a) || 0);
+      if (n >= perAuthor.cap) return false;
+      taken.set(a, (taken.get(a) || 0) + 1);
+      return true;
+    });
+  }
+  return list.slice(0, limit).map((c, i) => {
     const d = drafts.get(tweetKey(c.tweetUrl));
     return { rank: i + 1, ...shape(c, now), ...(d ? { draftJobId: d.id, draftText: d.text } : {}) };
   });
@@ -99,4 +114,4 @@ function searchPosts(candidates, { query, group, days = 30, limit = 10, ownerHan
   return rank(pool, now).slice(0, limit).map((c, i) => ({ rank: i + 1, ...shape(c, now) }));
 }
 
-module.exports = { tweetKey, searchPosts, OWN_SOURCES, velocity, topPosts, replyOpportunities, ageHours, norm, gnorm, sameGroup };
+module.exports = { authorOf, tweetKey, searchPosts, OWN_SOURCES, velocity, topPosts, replyOpportunities, ageHours, norm, gnorm, sameGroup };

@@ -55,7 +55,7 @@ function createMcpServer(core, { rulesFile } = {}) {
     (a) => core.topPosts(a), { read: true });
   reg('writing_rules', 'The account\'s general tone, reply or post tone, About, voice summary, sample posts and fixed writing rules. Call it with the matching kind before writing any reply or post text yourself, and follow it.',
     { kind: z.enum(['reply', 'post']) }, (a) => core.writingRules(a), { read: true });
-  reg('reply_opportunities', 'Recent community posts you have not replied to or ignored, best engagement velocity first. Optional case-insensitive topic keyword/phrase and group (with a group it scrapes the community live first, see top_posts). Returns writingRules for replies; follow them. Use the returned id with draft_reply (ids of posts that were only found live are not in the database yet).',
+  reg('reply_opportunities', 'Recent community posts you have not replied to or ignored, best engagement velocity first (authors already at the daily per-author limit, setting maxRepliesPerAuthorPerDay, are left out). Optional case-insensitive topic keyword/phrase and group (with a group it scrapes the community live first, see top_posts). Returns writingRules for replies; follow them. Use the returned id with draft_reply (ids of posts that were only found live are not in the database yet).',
     { topic: z.string().optional(), group: z.string().optional(), limit: limitArg(10), fresh: freshArg, refresh: refreshArg },
     (a) => core.replyOpportunities(a), { read: true });
   reg('my_latest_posts', 'Your own latest posts, newest first, read live from your X profile through the extension (up to ~90s): text, url, metrics, postedAt. If the live scrape fails it returns harvested data with stale:true and a reason; fresh:false = harvested data only.',

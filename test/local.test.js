@@ -318,7 +318,7 @@ test('my_following rejects a malformed handle; no handle means your own account'
 
 test('schedule_replies: preview queues nothing; due replies go out one per gap, even after a pause', async () => {
   const t = setup();
-  const replies = [1, 2, 3].map((n) => ({ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }));
+  const replies = [1, 2, 3].map((n) => ({ tweetUrl: `https://x.com/a${n}/status/${n}`, text: `reply number ${n}` }));
   assert.equal((await t.core.scheduleReplies({ replies })).status, 'preview');
   assert.equal((await t.core.queue()).count, 0);
   await assert.rejects(t.core.scheduleReplies({ replies: [replies[0], replies[0]] }), /twice/);
@@ -333,7 +333,7 @@ test('schedule_replies: preview queues nothing; due replies go out one per gap, 
 
 test('schedule_replies: failed sends show in the queue and stop the batch; bulk send skips spaced replies', async () => {
   const t = setup({ reply: () => { throw Object.assign(new Error('blocked'), { notSent: true }); } });
-  const replies = [1, 2, 3, 4, 5].map((n) => ({ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }));
+  const replies = [1, 2, 3, 4, 5].map((n) => ({ tweetUrl: `https://x.com/a${n}/status/${n}`, text: `reply number ${n}` }));
   await t.core.scheduleReplies({ replies, confirm: true });
   assert.equal((await t.core.postAllQueued({ confirm: false })).status, 'nothing');
   for (let m = 1; m <= 40; m += 5) { t.clock.now = new Date(NOW.getTime() + m * 60e3); await t.client.tick(); }
@@ -349,4 +349,14 @@ test('schedule_replies: a second batch starts after the first', async () => {
   const a = await t.core.scheduleReplies(one(1));
   const b = await t.core.scheduleReplies(one(2));
   assert.equal(Date.parse(b.scheduled[0].at) - Date.parse(a.scheduled[0].at), 5 * 60e3);
+});
+
+test('schedule_replies: per-author daily limit counts within the batch and against queued replies; 0 turns it off', async () => {
+  const t = setup();
+  const same = (ids) => ids.map((n) => ({ tweetUrl: `https://x.com/busy/status/${n}`, text: `reply number ${n}` }));
+  await assert.rejects(t.core.scheduleReplies({ replies: same([1, 2, 3]) }), /reply 3: already 2 replies to @busy.*limit 2/);
+  await t.core.scheduleReplies({ replies: same([1, 2]), confirm: true });
+  await assert.rejects(t.core.scheduleReplies({ replies: same([3]) }), /reply 1: already 2 replies to @busy/);
+  await t.core.updateSettings({ patch: { maxRepliesPerAuthorPerDay: 0 }, confirm: true });
+  assert.equal((await t.core.scheduleReplies({ replies: same([3]) })).status, 'preview');
 });

@@ -36,6 +36,8 @@ Optional environment variables (or a `.env` file in the data folder): `X_MCP_DAT
 
 Your own writing rules go in `<data folder>/rules.md`; it replaces the generic rules shipped in the package and is read fresh on every call.
 
+**Per-author limit.** `maxRepliesPerAuthorPerDay` (default 2, `0` = off, change it with `update_settings`) is a soft limit on replies to the same author per calendar day, counting sent and queued ones. Past it, `reply`, `send_reply`, `send_now` and `schedule_replies` refuse with a clear error, `reply_opportunities` stops offering that author, and `allowRepeat: true` overrides it for one reply. It stops one busy account from collecting a pile of replies from you, which reads as spam.
+
 **Scheduler.** While an x-mcp process owns the extension socket (an MCP session or `npm start`), it checks every 30 s and sends queued posts that are due (setting `enabled`), and runs the daily community/source harvests when they are switched on. Nothing is sent while x-mcp is not running; due posts go out when it starts again. Without a time, a post gets the next free slot: `postsPerDay` spread evenly over `postWindowStart`-`postWindowEnd`.
 
 ## MCP tools
