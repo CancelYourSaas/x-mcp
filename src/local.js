@@ -455,7 +455,7 @@ class LocalBackend {
       const id = hit?.id || (/^\d{10,25}$/.test(String(community)) ? String(community) : null);
       group = hit?.label || String(community);
       instr = id
-        ? { type: 'scrape_feed', searchUrl: `https://x.com/i/communities/${id}` }
+        ? { type: 'scrape_feed', searchUrl: `https://x.com/i/communities/${id}/latest` } // ponytail: Latest tab; the default Top tab is mostly old posts
         : { type: 'scrape_search', searchUrl: `https://x.com/search?q=${encodeURIComponent(`#${gnorm(community)}`)}&src=typed_query&f=live` };
       source = 'community';
     }

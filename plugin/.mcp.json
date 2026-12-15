@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@cancelyoursaas/x-mcp@0.1.5"
+        "@cancelyoursaas/x-mcp@0.1.6"
       ]
     }
   }

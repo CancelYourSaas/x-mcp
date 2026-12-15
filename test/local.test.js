@@ -118,7 +118,7 @@ test('community scrape: tracked ones by id, untracked ones by hashtag search; ca
   });
   await t.core.addCommunity({ url: 'https://x.com/i/communities/4444444444444444444', label: 'Build in Public' });
   const top = await t.core.topPosts({ group: 'buildinpublic' });
-  assert.equal(t.extension.sent[0].searchUrl, 'https://x.com/i/communities/4444444444444444444');
+  assert.equal(t.extension.sent[0].searchUrl, 'https://x.com/i/communities/4444444444444444444/latest');
   assert.equal(top.posts[0].url, 'https://x.com/a/status/1');
   await t.core.topPosts({ group: 'buildinpublic' });
   assert.equal(t.extension.sent.length, 1, 'second call within the TTL uses the cache');
