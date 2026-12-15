@@ -117,7 +117,7 @@ npm test
 
 ## Install as a Claude plugin
 
-The `plugin/` folder is a Claude plugin bundle (`plugin/.claude-plugin/plugin.json` and `plugin/.mcp.json`). Installing it registers this server as `x`, started with `npx -y @cancelyoursaas/x-mcp@0.1.6`. The version is pinned to the release the plugin was published with. It needs Node 20+ and the Chrome extension (see Extension). Load the extension separately; the plugin cannot install it.
+The `plugin/` folder is a Claude plugin bundle (`plugin/.claude-plugin/plugin.json` and `plugin/.mcp.json`). Installing it registers this server as `x`, started with `npx -y @cancelyoursaas/x-mcp@0.1.7`. The version is pinned to the release the plugin was published with. It needs Node 20+ and the Chrome extension (see Extension). Load the extension separately; the plugin cannot install it.
 
 The plugin folder is not part of the npm package and adds no hooks, commands or settings of its own.
 

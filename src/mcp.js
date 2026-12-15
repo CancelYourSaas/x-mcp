@@ -9,7 +9,7 @@ const freshArg = z.boolean().optional().describe('Default true: read live from X
 const refreshArg = z.boolean().optional().describe('Force a new live scrape even when the local cache has a recent one (X_MCP_CACHE_TTL_MINUTES).');
 const confirmArg = z.boolean().optional().describe('Must be true to actually perform this. Omit to get a preview and change nothing.');
 const longFormArg = z.boolean().optional().describe('Allow texts over 280 characters (long-form post).');
-const limitArg = (d) => z.number().int().min(1).max(100).optional().describe(`Max results (default ${d}).`);
+const limitArg = (d) => z.number().int().min(1).max(300).optional().describe(`Max results (default ${d}).`);
 const post = z.object({
   text: z.string().describe('Exact post text.'),
   at: z.string().optional().describe('When to publish: ISO time or local "YYYY-MM-DD HH:mm". Omit for the next free slot in your post window.'),

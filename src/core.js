@@ -573,13 +573,13 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
 
     // ---------- read-only ----------
     async topPosts({ period = 'today', group, limit = 10, fresh = true, refresh = false } = {}) {
-      const [{ items }, owner] = await Promise.all([client.candidates({ limit: 500 }), ownerHandle()]); // group is matched locally (normalised)
+      const [{ items }, owner] = await Promise.all([client.candidates({ limit: 5000 }), ownerHandle()]); // group is matched locally (normalised)
       const m = await withFresh(items, { group, fresh, refresh });
       return { period, ...m.meta, posts: topPosts(m.items, { period, group: m.group, limit, ownerHandle: owner, now: now() }) };
     },
 
     async replyOpportunities({ topic, group, limit = 10, fresh = true, refresh = false } = {}) {
-      const [{ items }, { items: jobs }, owner] = await Promise.all([client.candidates({ forReplies: true, limit: 500 }), client.jobs(), ownerHandle()]);
+      const [{ items }, { items: jobs }, owner] = await Promise.all([client.candidates({ forReplies: true, limit: 5000 }), client.jobs(), ownerHandle()]);
       const m = await withFresh(items, { group, fresh, refresh });
       const ledger = store.replies().map((r) => ({ type: 'reply', status: 'done', tweetUrl: r.tweetUrl }));
       const rules = await writingRules({ kind: 'reply' }).catch(() => undefined);
@@ -613,7 +613,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         }
       }
       if (!rows) { // own posts harvested earlier plus cached profile scrapes
-        const { items } = await client.candidates({ limit: 500 });
+        const { items } = await client.candidates({ limit: 5000 });
         const byId = new Map();
         for (const c of items.filter((x) => OWN_SOURCES.has(x.source))) byId.set(statusId(c.tweetUrl) || c.id, shape({ text: c.text, url: c.tweetUrl, metrics: c.metrics }));
         for (const p of cache.posts('profile')) byId.set(p.id, shape(p));
@@ -625,7 +625,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
 
     async searchPosts({ query, group, days = 30, limit = 10 } = {}) {
       if (!String(query || '').trim()) throw new Error('query is required');
-      const [{ items }, owner] = await Promise.all([client.candidates({ limit: 500 }), ownerHandle()]);
+      const [{ items }, owner] = await Promise.all([client.candidates({ limit: 5000 }), ownerHandle()]);
       const all = mergeFresh(items, cache.posts(), null);
       const groups = group ? (await resolveTarget(group)).aliases : undefined;
       return { query, source: 'db', posts: searchPosts(all, { query, group: groups, days, limit, ownerHandle: owner, now: now() }) };
@@ -694,7 +694,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         }
       }
       if (!rowsOut) { // harvested earlier plus cached scrapes
-        const { items } = await client.candidates({ source: 'source', limit: 500 });
+        const { items } = await client.candidates({ source: 'source', limit: 5000 });
         const byId = new Map();
         for (const c of items.filter((x) => x.source === 'source' && sameHandle(x.group || x.author, name))) byId.set(statusId(c.tweetUrl) || c.id, shape({ text: c.text, url: c.tweetUrl, author: c.author, metrics: c.metrics }));
         for (const p of cache.posts(target.key)) byId.set(p.id, shape(p));
@@ -754,7 +754,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const existing = cfg.communities || [];
       const hit = existing.find((c) => c.id === String(community).trim() || gnorm(c.label) === gnorm(community));
       if (!hit) throw new Error(`unknown community "${community}" (configured: ${existing.map((c) => c.label).join(', ') || 'none'})`);
-      const { items } = await client.candidates({ limit: 500 });
+      const { items } = await client.candidates({ limit: 5000 });
       const info = {
         community: { label: hit.label, id: hit.id },
         candidates: items.filter((c) => sameGroup(c.group, hit.label)).length,
