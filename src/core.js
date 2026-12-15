@@ -388,7 +388,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   // writable dashboard settings: check, and whether changing it affects what gets published (needs confirm)
   const SETTING_RULES = {
     postsPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
-    repliesPerDay: { ok: isInt(1, 50), risky: true, hint: 'an integer 1-50' },
+    repliesPerDay: { ok: isInt(1, 100), risky: true, hint: 'an integer 1-100' },
     maxRepliesPerAuthorPerDay: { ok: isInt(0, 50), risky: true, hint: 'an integer 0-50: soft limit of replies to one author per day (default 2, 0 = no limit)' },
     enabled: { ok: isBool, risky: true, hint: 'true or false' },
     postWindowStart: { ok: isTime, risky: true, hint: 'HH:mm' },
@@ -398,10 +398,10 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     replyStyleTone: { ok: isTone, hint: 'text up to 600 characters' },
     postTone: { ok: isTone, hint: 'text up to 600 characters' },
     harvestEnabled: { ok: isBool, hint: 'true or false' },
-    harvestPages: { ok: isInt(1, 3), hint: 'an integer 1-3' },
+    harvestPages: { ok: isInt(1, 30), hint: 'an integer 1-30' },
     communityHarvestEnabled: { ok: isBool, hint: 'true or false' },
     communityHarvestTimesPerDay: { ok: isInt(1, 2), hint: '1 or 2' },
-    communityHarvestPages: { ok: isInt(1, 3), hint: 'an integer 1-3' },
+    communityHarvestPages: { ok: isInt(1, 30), hint: 'an integer 1-30' },
     autoSuggestReplies: { ok: isBool, hint: 'true or false' },
     about: { ok: isTone, hint: 'text up to 600 characters (who you are, for writing_rules and drafts)' },
     voiceBrief: { ok: isTone, hint: 'text up to 600 characters (how you write)' },
@@ -905,8 +905,28 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     },
 
     // Queues replies `everyMinutes` apart; the scheduler sends them while any x-mcp process runs.
-    async scheduleReplies({ replies, everyMinutes = 5, startAt, confirm = false }) {
+    async scheduleReplies({ replies, everyMinutes, startAt, confirm = false }) {
       if (!client.local) throw new Error('schedule_replies needs the local backend');
+      // No spacing given: spread the batch evenly over what is left of the posting window (2 to 60 minutes apart),
+      // starting at the next window opening if it is outside the window. Say everyMinutes to override.
+      let from = startAt;
+      if (!Number.isInteger(everyMinutes)) {
+        const cfg = await client.settings().catch(() => ({}));
+        const hm = (v, d) => { const m = /^(\d\d):(\d\d)$/.exec(String(v || d)); return Number(m[1]) * 60 + Number(m[2]); };
+        const open = hm(cfg.postWindowStart, '09:00');
+        const close = hm(cfg.postWindowEnd, '21:00');
+        const at0 = startAt ? new Date(parseWhen(startAt)) : new Date(now().getTime() + 60e3);
+        let minute = at0.getHours() * 60 + at0.getMinutes();
+        let left = close - minute;
+        if (minute < open || left <= 0) {
+          const day = new Date(at0); if (minute >= open) day.setDate(day.getDate() + 1);
+          day.setHours(Math.floor(open / 60), open % 60, 0, 0);
+          at0.setTime(day.getTime()); minute = open; left = close - open;
+        }
+        if (!startAt || at0.getTime() !== new Date(parseWhen(startAt)).getTime()) from = at0.toISOString();
+        everyMinutes = Math.min(60, Math.max(2, Math.floor(left / Math.max(1, replies.length))));
+      }
+      startAt = from;
       const queuedEnd = Math.max(0, ...(await client.scheduled({ type: 'reply' })).items.filter((j) => j.gapMinutes).map((j) => Date.parse(j.scheduledFor) + everyMinutes * 60e3));
       const start = Math.max(Date.parse(parseWhen(startAt) || new Date(now().getTime() + 60e3).toISOString()), queuedEnd);
       const seen = new Set();

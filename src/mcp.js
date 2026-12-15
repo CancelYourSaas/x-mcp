@@ -9,7 +9,7 @@ const freshArg = z.boolean().optional().describe('Default true: read live from X
 const refreshArg = z.boolean().optional().describe('Force a new live scrape even when the local cache has a recent one (X_MCP_CACHE_TTL_MINUTES).');
 const confirmArg = z.boolean().optional().describe('Must be true to actually perform this. Omit to get a preview and change nothing.');
 const longFormArg = z.boolean().optional().describe('Allow texts over 280 characters (long-form post).');
-const limitArg = (d) => z.number().int().min(1).max(50).optional().describe(`Max results (default ${d}).`);
+const limitArg = (d) => z.number().int().min(1).max(100).optional().describe(`Max results (default ${d}).`);
 const post = z.object({
   text: z.string().describe('Exact post text.'),
   at: z.string().optional().describe('When to publish: ISO time or local "YYYY-MM-DD HH:mm". Omit for the next free slot in your post window.'),
@@ -124,8 +124,8 @@ function createMcpServer(core, { rulesFile } = {}) {
     { jobId: z.string(), confirm: confirmArg, longForm: longFormArg, allowRepeat: allowRepeatArg }, (a) => core.sendReply(a));
   reg('schedule_posts', 'Queue posts for publishing (at an exact time, or the next free slot in your post window when `at` is omitted). Without confirm:true it only returns a preview of texts and times and does nothing. Write the text by writing_rules (kind post).',
     { posts: z.array(post).min(1).max(50), confirm: confirmArg, longForm: longFormArg }, (a) => core.schedulePosts(a));
-  reg('schedule_replies', 'Queue replies to several posts, spaced everyMinutes apart (default 5), for the scheduler to send; the chat does not have to stay open if x-mcp keeps running (npm start). Without confirm:true it only returns a preview of texts and times and does nothing. Write the texts by writing_rules (kind reply).',
-    { replies: z.array(z.object({ tweetUrl: tweetUrlArg, text: z.string() })).min(1).max(50), everyMinutes: z.number().int().min(1).max(240).optional(), startAt: z.string().optional().describe('First send time (ISO or local "YYYY-MM-DD HH:mm"). Default: in one minute.'), confirm: confirmArg }, (a) => core.scheduleReplies(a));
+  reg('schedule_replies', 'Queue replies to several posts, spread evenly over the rest of the posting window (postWindowStart to postWindowEnd; 2 to 60 minutes apart, or everyMinutes if given), for the scheduler to send; the chat does not have to stay open if x-mcp keeps running (npm start). Without confirm:true it only returns a preview of texts and times and does nothing. Write the texts by writing_rules (kind reply).',
+    { replies: z.array(z.object({ tweetUrl: tweetUrlArg, text: z.string() })).min(1).max(100), everyMinutes: z.number().int().min(1).max(240).optional(), startAt: z.string().optional().describe('First send time (ISO or local "YYYY-MM-DD HH:mm"). Default: in one minute, or the next window opening when outside the window.'), confirm: confirmArg }, (a) => core.scheduleReplies(a));
   reg('post_all_queued', 'Send every queued item now, ahead of schedule, one by one. Without confirm:true it only lists what would be sent and returns `ids`; call again with confirm:true and those ids and previewToken.',
     { confirm: confirmArg, longForm: longFormArg, type: z.enum(['post', 'reply']).optional(), ids: z.array(z.string()).optional().describe('The ids returned by the preview; required with confirm:true. If the queue changed, a fresh preview is returned instead of sending.'), previewToken: z.string().optional().describe('The previewToken returned by the preview; required with confirm:true. Changes if any queued text changed.') }, (a) => core.postAllQueued(a));
   reg('send_now', 'Publish one existing draft/queued job right now. Without confirm:true it only returns a preview.',

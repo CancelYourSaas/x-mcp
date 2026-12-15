@@ -334,7 +334,7 @@ test('schedule_replies: preview queues nothing; due replies go out one per gap, 
 test('schedule_replies: failed sends show in the queue and stop the batch; bulk send skips spaced replies', async () => {
   const t = setup({ reply: () => { throw Object.assign(new Error('blocked'), { notSent: true }); } });
   const replies = [1, 2, 3, 4, 5].map((n) => ({ tweetUrl: `https://x.com/a${n}/status/${n}`, text: `reply number ${n}` }));
-  await t.core.scheduleReplies({ replies, confirm: true });
+  await t.core.scheduleReplies({ replies, everyMinutes: 5, confirm: true });
   assert.equal((await t.core.postAllQueued({ confirm: false })).status, 'nothing');
   for (let m = 1; m <= 40; m += 5) { t.clock.now = new Date(NOW.getTime() + m * 60e3); await t.client.tick(); }
   assert.equal(t.extension.sent.length, 3);
@@ -345,7 +345,7 @@ test('schedule_replies: failed sends show in the queue and stop the batch; bulk 
 
 test('schedule_replies: a second batch starts after the first', async () => {
   const t = setup();
-  const one = (n) => ({ replies: [{ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }], confirm: true });
+  const one = (n) => ({ replies: [{ tweetUrl: `https://x.com/a/status/${n}`, text: `reply number ${n}` }], everyMinutes: 5, confirm: true });
   const a = await t.core.scheduleReplies(one(1));
   const b = await t.core.scheduleReplies(one(2));
   assert.equal(Date.parse(b.scheduled[0].at) - Date.parse(a.scheduled[0].at), 5 * 60e3);
@@ -359,4 +359,23 @@ test('schedule_replies: per-author daily limit counts within the batch and again
   await assert.rejects(t.core.scheduleReplies({ replies: same([3]) }), /reply 1: already 2 replies to @busy/);
   await t.core.updateSettings({ patch: { maxRepliesPerAuthorPerDay: 0 }, confirm: true });
   assert.equal((await t.core.scheduleReplies({ replies: same([3]) })).status, 'preview');
+});
+
+test('schedule_replies: without everyMinutes the batch is spread evenly over the rest of the posting window', async () => {
+  const t = setup();
+  const mk = (n) => Array.from({ length: n }, (_, i) => ({ tweetUrl: `https://x.com/w${i}/status/${i + 1}`, text: `reply number ${i}` }));
+  const gaps = (r) => r.replies.map((x, i, a) => (i ? (Date.parse(x.at) - Date.parse(a[i - 1].at)) / 60e3 : null)).slice(1);
+  // 10:01 start, window ends 21:00: 659 minutes / 30 replies = 21 minutes apart, last one before the window closes
+  const r = await t.core.scheduleReplies({ replies: mk(30) });
+  assert.ok(gaps(r).every((g) => g === 21), `gaps ${gaps(r)}`);
+  assert.ok(new Date(r.replies.at(-1).at).getHours() < 21);
+  // few replies: capped at 60 minutes apart; explicit everyMinutes still wins
+  assert.ok(gaps(await t.core.scheduleReplies({ replies: mk(3) })).every((g) => g === 60));
+  assert.ok(gaps(await t.core.scheduleReplies({ replies: mk(3), everyMinutes: 7 })).every((g) => g === 7));
+  // after the window: starts at the next opening (09:00 tomorrow)
+  t.clock.now = new Date(2026, 9, 1, 22, 30);
+  const late = await t.core.scheduleReplies({ replies: mk(12) });
+  const first = new Date(late.replies[0].at);
+  assert.equal(first.getDate(), 2); assert.equal(first.getHours(), 9);
+  assert.ok(gaps(late).every((g) => g === 60));
 });
