@@ -975,7 +975,10 @@ async function composeNewUi(tabId, instruction, mediaFiles, track, ensureCurrent
   // The button names the action: a reply composer that says Post means X dropped in_reply_to.
   const buttonRe = instruction.type === 'reply' ? '^reply$' : '^post$';
   if (instruction.type === 'quote') {
-    const card = await run((sid) => !!document.querySelector(`[role="dialog"] a[href*="/status/${sid}"], [role="dialog"] [data-href*="/status/${sid}"]`), id);
+    // X no longer puts a link to the quoted post in the composer: accept the link, or the quote_tweet_id in the URL plus a quoted card that shows the author's handle.
+    const handle = (String(instruction.tweetUrl || '').match(/(?:x|twitter)\.com\/([^/]+)\/status/) || [])[1] || '';
+    const card = await run((sid, h) => !!document.querySelector(`[role="dialog"] a[href*="/status/${sid}"], [role="dialog"] [data-href*="/status/${sid}"]`)
+      || (location.href.includes(`quote_tweet_id=${sid}`) && !!h && [...document.querySelectorAll('[role="dialog"] article')].some((a) => (a.innerText || '').toLowerCase().includes(`@${h.toLowerCase()}`))), id, handle);
     if (!card) throw new Error('Quote composer opened without the quoted post; not posting');
   }
   if (instruction.mediaUrls?.length && (mediaFiles?.length || 0) !== Math.min(4, instruction.mediaUrls.length)) {
