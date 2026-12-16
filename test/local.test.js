@@ -385,7 +385,7 @@ test('trend posts: once a day, written from today\'s viral posts, queued; bad dr
   const seen = [];
   t.client.generate = async ({ user }) => {
     seen.push(user);
-    return { text: JSON.stringify([{ text: 'Small wins count, keep shipping' }, { text: 'Loud day #buildinpublic' }, { text: 'Go to evil.com now' }]) };
+    return { text: JSON.stringify([{ text: 'Small wins count, keep shipping' }, { text: 'Loud day #buildinpublic' }, { text: 'Go to evil.com now' }, { text: 'Grab it at bad\uFF0Ezip today' }, { text: 'Ask \uFF20someone' }]) };
   };
   t.client.doc.update((d) => { d.candidates.v1 = { id: 'v1', author: '@big', text: 'Ship it then fix it', source: 'sources', metrics: { likes: 500, postedAt: new Date(NOW - 3600e3).toISOString() } }; });
   await t.client.tick();
