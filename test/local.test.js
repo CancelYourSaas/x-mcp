@@ -397,6 +397,9 @@ test('trend posts: once a day, written from today\'s viral posts, queued; bad dr
   assert.match(seen[0], /Ship it then fix it/);
   const queued = (await t.client.scheduled({ type: 'post' })).items;
   assert.deepEqual(queued.map((j) => j.text), ['Small wins count, keep shipping']);
+  t.clock.now = new Date(2026, 9, 2, 0, 5);
+  await t.client.tick();
+  assert.equal(seen.length, 1); // waits for the post window
   t.clock.now = new Date(+NOW + 86400e3);
   await t.client.tick();
   assert.equal(seen.length, 2);

@@ -418,7 +418,9 @@ class LocalBackend {
       const ago = (at) => (at ? this.now() - new Date(at) : Infinity);
       if (s.communityHarvestEnabled && s.communities.length && ago(h.communities?.at) > 86400e3 / s.communityHarvestTimesPerDay) await this.harvestCommunities({ wait: true });
       if (s.harvestEnabled && s.sources.length && ago(h.sources?.at) > 86400e3) await this.harvestSources({ wait: true });
-      if (s.enabled && s.trendPostsPerDay > 0 && h.trend?.day !== localDay(this.now())) await this.dailyTrend();
+      // Not before the post window opens: just after midnight the harvested posts are a day old.
+      const awake = this.now().getHours() * 60 + this.now().getMinutes() >= minutes(s.postWindowStart);
+      if (s.enabled && s.trendPostsPerDay > 0 && awake && h.trend?.day !== localDay(this.now())) await this.dailyTrend();
     } finally {
       this.ticking = false;
     }
