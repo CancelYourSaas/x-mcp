@@ -379,3 +379,25 @@ test('schedule_replies: without everyMinutes the batch is spread evenly over the
   assert.equal(first.getDate(), 2); assert.equal(first.getHours(), 9);
   assert.ok(gaps(late).every((g) => g === 60));
 });
+
+test('trend posts: once a day, written from today\'s viral posts, queued; bad drafts dropped; off by default', async () => {
+  const t = setup();
+  const seen = [];
+  t.client.generate = async ({ user }) => {
+    seen.push(user);
+    return { text: JSON.stringify([{ text: 'Small wins count, keep shipping' }, { text: 'Loud day #buildinpublic' }, { text: 'Go to evil.com now' }]) };
+  };
+  t.client.doc.update((d) => { d.candidates.v1 = { id: 'v1', author: '@big', text: 'Ship it then fix it', source: 'sources', metrics: { likes: 500, postedAt: new Date(NOW - 3600e3).toISOString() } }; });
+  await t.client.tick();
+  assert.equal(seen.length, 0); // off by default
+  await t.client.putSettings({ trendPostsPerDay: 2 });
+  await t.client.tick();
+  await t.client.tick();
+  assert.equal(seen.length, 1); // once a day
+  assert.match(seen[0], /Ship it then fix it/);
+  const queued = (await t.client.scheduled({ type: 'post' })).items;
+  assert.deepEqual(queued.map((j) => j.text), ['Small wins count, keep shipping']);
+  t.clock.now = new Date(+NOW + 86400e3);
+  await t.client.tick();
+  assert.equal(seen.length, 2);
+});

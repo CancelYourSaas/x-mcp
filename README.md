@@ -38,7 +38,7 @@ Your own writing rules go in `<data folder>/rules.md`; it replaces the generic r
 
 **Per-author limit.** `maxRepliesPerAuthorPerDay` (default 2, `0` = off, change it with `update_settings`) is a soft limit on replies to the same author per calendar day, counting sent and queued ones. Past it, `reply`, `send_reply`, `send_now` and `schedule_replies` refuse with a clear error, `reply_opportunities` stops offering that author, and `allowRepeat: true` overrides it for one reply. It stops one busy account from collecting a pile of replies from you, which reads as spam.
 
-**Scheduler.** While an x-mcp process owns the extension socket (an MCP session or `npm start`), it checks every 30 s and sends queued posts that are due (setting `enabled`), and runs the daily community/source harvests when they are switched on. Nothing is sent while x-mcp is not running; due posts go out when it starts again. Without a time, a post gets the next free slot: `postsPerDay` spread evenly over `postWindowStart`-`postWindowEnd`.
+**Scheduler.** While an x-mcp process owns the extension socket (an MCP session or `npm start`), it checks every 30 s and sends queued posts that are due (setting `enabled`), and runs the daily community/source harvests when they are switched on. Nothing is sent while x-mcp is not running; due posts go out when it starts again. Without a time, a post gets the next free slot: `postsPerDay` spread evenly over `postWindowStart`-`postWindowEnd`. With `trendPostsPerDay` (1-3, default 0 = off) it also writes that many original posts once a day, borrowing the format of what went viral in your harvested posts (or a short motivational line), and queues them. **They are published without review**; check `queue` to edit or remove them.
 
 ## MCP tools
 
@@ -117,7 +117,7 @@ npm test
 
 ## Install as a Claude plugin
 
-The `plugin/` folder is a Claude plugin bundle (`plugin/.claude-plugin/plugin.json` and `plugin/.mcp.json`). Installing it registers this server as `x`, started with `npx -y @cancelyoursaas/x-mcp@0.1.8`. The version is pinned to the release the plugin was published with. It needs Node 20+ and the Chrome extension (see Extension). Load the extension separately; the plugin cannot install it.
+The `plugin/` folder is a Claude plugin bundle (`plugin/.claude-plugin/plugin.json` and `plugin/.mcp.json`). Installing it registers this server as `x`, started with `npx -y @cancelyoursaas/x-mcp@0.1.9`. The version is pinned to the release the plugin was published with. It needs Node 20+ and the Chrome extension (see Extension). Load the extension separately; the plugin cannot install it.
 
 The plugin folder is not part of the npm package and adds no hooks, commands or settings of its own.
 

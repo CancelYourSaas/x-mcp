@@ -6,8 +6,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { runClaude } = require('./generate');
-const { gnorm, tweetKey } = require('./rank');
+const { runClaude, parseDrafts } = require('./generate');
+const { gnorm, tweetKey, topPosts } = require('./rank');
 const { notConnected } = require('./bridge');
 
 const DEFAULTS = {
@@ -30,6 +30,7 @@ const DEFAULTS = {
   communityHarvestTimesPerDay: 1,
   communityHarvestPages: 1,
   autoSuggestReplies: false,
+  trendPostsPerDay: 0, // 0 = off; else this many trend/motivational posts are written and queued once a day
   communities: [],
   sources: [],
 };
@@ -417,6 +418,7 @@ class LocalBackend {
       const ago = (at) => (at ? this.now() - new Date(at) : Infinity);
       if (s.communityHarvestEnabled && s.communities.length && ago(h.communities?.at) > 86400e3 / s.communityHarvestTimesPerDay) await this.harvestCommunities({ wait: true });
       if (s.harvestEnabled && s.sources.length && ago(h.sources?.at) > 86400e3) await this.harvestSources({ wait: true });
+      if (s.enabled && s.trendPostsPerDay > 0 && h.trend?.day !== localDay(this.now())) await this.dailyTrend();
     } finally {
       this.ticking = false;
     }
@@ -520,6 +522,59 @@ class LocalBackend {
     const { item } = await this.createJob({ type: 'reply', text: clean, tweetUrl: c.tweetUrl, group: c.group });
     this.doc.update((d) => { if (d.candidates[candidateId]) d.candidates[candidateId].status = 'queued'; });
     return { item, candidate: { ...c } };
+  }
+
+  // ---------- trend posts: once a day ----------
+  // Marked before generating so a failing Claude call is not retried every 30 s: the next try is tomorrow.
+  // ponytail: no retry; add one if a single failure per day turns out to matter.
+  async dailyTrend() {
+    const day = localDay(this.now());
+    const mark = (v) => this.doc.update((d) => { d.harvest.trend = { day, at: this.now().toISOString(), ...v }; });
+    mark({});
+    try {
+      const r = await this.trendPosts();
+      mark({ count: r.count });
+    } catch (err) {
+      mark({ error: err.message });
+      console.error(`x-mcp trend posts: ${err.message}`);
+    }
+  }
+
+  // Writes trendPostsPerDay original posts that borrow the FORMAT of what went viral today (or a short motivational
+  // line) and queues them in the next free slots, so postsPerDay still caps the day.
+  async trendPosts() {
+    const s = this.settingsNow();
+    const n = s.trendPostsPerDay;
+    const d = this.doc.read();
+    const now = this.now();
+    const viral = topPosts(Object.values(d.candidates), { period: 'today', limit: 30, ownerHandle: d.profile.handle, now })
+      .filter((p) => p.text && !/^\[media post\]/.test(p.text)).slice(0, 8);
+    const v = (await this.voice()).voice;
+    const recent = d.jobs.filter((j) => j.type === 'post' && ['done', 'queued'].includes(j.status)).slice(-15).map((j) => j.text);
+    const tone = [s.generalTone, s.postTone].filter(Boolean).join(' ');
+    const system = [
+      `You write ${n} original post(s) for X as the account owner. Reply with ONLY a JSON array of exactly ${n} objects {"text": "<post>"}.`,
+      'Two kinds of post, you pick per post: (1) borrow the FORMAT or angle of one of today\'s viral posts (blunt one-liner, before/after contrast, small honest admission, hot take) and apply it to the owner\'s own indie-builder experience; (2) a short motivational line for builders. If nothing in the viral list fits, or when asked for 2 or more posts, make the last one motivational.',
+      'Never reuse the words, numbers, names or facts of a viral post, never name or quote its author. No invented numbers, users, revenue, customers or quotes.',
+      'Plain, human, first person. No hashtags. No em dashes. Under 240 characters. No closing question. Not a pep talk, no empty hype. Do not repeat the recent posts. Never mention being an AI.',
+      tone && `Tone: ${tone}`,
+      v.about && `About the writer: ${String(v.about).slice(0, 600)}`,
+      v.brief && `Voice summary: ${String(v.brief).slice(0, 400)}`,
+      v.samples?.length && `The writer's own posts (rhythm and vocabulary only):\n${v.samples.slice(0, 5).map((x) => `- ${String(x).slice(0, 280)}`).join('\n')}`,
+    ].filter(Boolean).join('\n');
+    const user = [
+      viral.length ? `Viral posts in the last 24h (best first):\n${viral.map((p) => `- ${p.author} (${p.metrics.likes || 0} likes, ${p.metrics.replies || 0} replies, ${p.metrics.reposts || 0} reposts): ${String(p.text).replace(/\s+/g, ' ').slice(0, 280)}`).join('\n')}` : 'No viral posts were collected today: write motivational posts only.',
+      recent.length ? `Recent posts of the account (avoid repeats):\n${recent.map((t) => `- ${String(t).replace(/\s+/g, ' ').slice(0, 280)}`).join('\n')}` : '',
+    ].filter(Boolean).join('\n\n');
+    const { text } = await this.generate({ system, user, env: this.env });
+    const drafts = parseDrafts(text, { days: 1, perDay: n, startDate: localDay(now) }).filter((x) => !x.problems.length)
+      // Unreviewed and written from strangers' text: never let a link or a mention through.
+      .filter((x) => !/https?:|www\.|@\w|\b[\w-]+\.(com|io|ai|app|co|net|org|dev|xyz)\b/i.test(x.text));
+    for (const x of drafts) {
+      const { item } = await this.createJob({ text: x.text });
+      await this.queueJob(item.id);
+    }
+    return { count: drafts.length, texts: drafts.map((x) => x.text) };
   }
 
   // ---------- harvests (run in the background unless wait) ----------

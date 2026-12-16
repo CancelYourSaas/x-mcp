@@ -403,6 +403,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     communityHarvestTimesPerDay: { ok: isInt(1, 2), hint: '1 or 2' },
     communityHarvestPages: { ok: isInt(1, 30), hint: 'an integer 1-30' },
     autoSuggestReplies: { ok: isBool, hint: 'true or false' },
+    trendPostsPerDay: { ok: isInt(0, 3), risky: true, hint: 'an integer 0-3: posts written and queued once a day from what went viral (or motivational); 0 = off' },
     about: { ok: isTone, hint: 'text up to 600 characters (who you are, for writing_rules and drafts)' },
     voiceBrief: { ok: isTone, hint: 'text up to 600 characters (how you write)' },
     samples: { ok: (v) => Array.isArray(v) && v.length <= 12 && v.every((x) => typeof x === 'string' && x.length <= 600), hint: 'up to 12 example posts (strings); empty = your latest scraped posts' },
