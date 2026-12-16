@@ -1,6 +1,6 @@
 {
   "name": "@cancelyoursaas/x-mcp",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "mcpName": "io.github.CancelYourSaas/x-mcp",
   "description": "Claude MCP server for X (Twitter): find top posts and reply opportunities, draft, schedule and post, through a small Chrome extension that acts in your own logged-in browser.",
   "main": "src/mcp.js",

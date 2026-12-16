@@ -380,6 +380,16 @@ test('schedule_replies: without everyMinutes the batch is spread evenly over the
   assert.ok(gaps(late).every((g) => g === 60));
 });
 
+test('a reply with a link is refused when its wording was already used; short chatter may repeat', async () => {
+  const t = setup();
+  const url = (n) => `https://x.com/u${n}/status/90${n}`;
+  await t.core.reply({ tweetUrl: url(1), text: 'Free tools at cancelyoursaas.com', confirm: true });
+  await assert.rejects(t.core.reply({ tweetUrl: url(2), text: 'free tools  at CancelYourSaaS.com!', confirm: true }), /word for word/);
+  await t.core.reply({ tweetUrl: url(3), text: 'Yours looks neat, mine is at cancelyoursaas.com', confirm: true });
+  await t.core.reply({ tweetUrl: url(4), text: 'Thanks for the reminder', confirm: true });
+  await t.core.reply({ tweetUrl: url(5), text: 'Thanks for the reminder', confirm: true });
+});
+
 test('trend posts: once a day, written from today\'s viral posts, queued; bad drafts dropped; off by default', async () => {
   const t = setup();
   const seen = [];

@@ -74,11 +74,19 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     return [...ledger, ...fromJobs];
   }
 
+  const hasLink = (t) => /https?:|www\.|\b[\w-]+\.(com|io|ai|app|dev|net|org|co)\b/i.test(t);
+  const wording = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
   // Refuses a second reply to the same post (by status id) unless allowRepeat. Replying to a
   // different comment in the same thread is fine: each comment has its own status id.
-  async function assertNotReplied(tweetUrl, { allowRepeat = false, exceptJobId } = {}) {
+  async function assertNotReplied(tweetUrl, { allowRepeat = false, exceptJobId, text } = {}) {
     const id = tweetKey(tweetUrl);
-    const prior = (await sentReplies()).filter((r) => r.tweetId === id && r.jobId !== exceptJobId);
+    const sent = (await sentReplies()).filter((r) => r.jobId !== exceptJobId);
+    // The same pitch under post after post gets accounts flagged: every reply with a link must be worded anew.
+    if (text && hasLink(text) && sent.some((r) => wording(r.text) === wording(text))) {
+      throw new Error(`this reply with a link was already sent word for word: ${JSON.stringify(text.slice(0, 80))}. Nothing was sent. Write it differently for this post.`);
+    }
+    const prior = sent.filter((r) => r.tweetId === id);
     if (prior.length && !allowRepeat) {
       throw new Error(`already replied to ${tweetUrl} (${prior.length}x, last: ${JSON.stringify(prior[prior.length - 1].text)}). Nothing was sent. Pass allowRepeat:true only if a second reply is really wanted.`);
     }
@@ -293,7 +301,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (community && at) throw new Error('community posts cannot be scheduled with at: send to the community now, or schedule on your wall without community');
     const when = parseWhen(at);
     const comm = community ? await resolveCommunity(community) : null;
-    if (kind === 'reply') { await assertNotReplied(tweetUrl, { allowRepeat }); await assertAuthorCap(tweetUrl, { allowRepeat, at }); }
+    if (kind === 'reply') { await assertNotReplied(tweetUrl, { allowRepeat, text: parts[0] }); await assertAuthorCap(tweetUrl, { allowRepeat, at }); }
     const where = comm ? `in the community ${comm.label}` : when ? `on your timeline at ${when}` : 'on your timeline right now';
     const what = { post: 'post', reply: `reply to ${tweetUrl}`, quote: `quote of ${tweetUrl}`, thread: `${parts.length}-part thread` }[kind];
     const summary = {
@@ -939,7 +947,8 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         if (!g.ok) throw new Error(`reply ${i + 1}: ${g.error}`);
         if (seen.has(tweetKey(url))) throw new Error(`reply ${i + 1}: ${url} is in this list twice`);
         seen.add(tweetKey(url));
-        await assertNotReplied(url);
+        await assertNotReplied(url, { text: r.text });
+        if (hasLink(r.text) && items.some((x) => wording(x.text) === wording(r.text))) throw new Error(`reply ${i + 1}: same wording with a link as another reply in this list`);
         const at = new Date(start + i * everyMinutes * 60e3).toISOString();
         try { await assertAuthorCap(url, { at, extra: planned }); } catch (err) { throw new Error(`reply ${i + 1}: ${err.message}`); }
         const pk = `${localDay(at)}|${authorOf(url)}`;
@@ -967,7 +976,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const job = await findJob(jobId);
       if (job.type !== 'reply') throw new Error(`job ${jobId} is not a reply (type ${job.type}); use send_now for posts`);
       assertSendable(job);
-      await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId });
+      await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId, text: job.text });
       await assertAuthorCap(job.tweetUrl, { allowRepeat, exceptJobId: jobId });
       const g = checkText(job.text, { longForm });
       if (!g.ok) throw new Error(g.error);
@@ -981,7 +990,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     async sendNow({ jobId, confirm = false, longForm = false, allowRepeat = false }) {
       const job = await findJob(jobId);
       assertSendable(job);
-      if (job.type === 'reply') { await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId }); await assertAuthorCap(job.tweetUrl, { allowRepeat, exceptJobId: jobId }); }
+      if (job.type === 'reply') { await assertNotReplied(job.tweetUrl, { allowRepeat, exceptJobId: jobId, text: job.text }); await assertAuthorCap(job.tweetUrl, { allowRepeat, exceptJobId: jobId }); }
       const g = checkText(job.text, { longForm });
       if (!g.ok) throw new Error(g.error);
       const post = { type: job.type, text: job.text, targetUrl: job.tweetUrl || null };

@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://cancelyoursaas.com/mcp/x-mcp",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@cancelyoursaas/x-mcp",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "transport": {
         "type": "stdio"
       }
