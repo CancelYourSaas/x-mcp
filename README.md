@@ -2,6 +2,8 @@
 
 [![x-mcp MCP server](https://glama.ai/mcp/servers/CancelYourSaas/x-mcp/badges/score.svg)](https://glama.ai/mcp/servers/CancelYourSaas/x-mcp)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-cancelyoursaas-x-mcp-443c2512/badge.svg)](https://www.tensorblock.co/mcp/servers/github-cancelyoursaas-x-mcp-443c2512)
+
 Claude for X: an MCP server, a local web page, and a Chrome extension that does the X actions in your own logged-in browser. x-mcp keeps its own drafts, queue, calendar, stats, settings and scraped posts; nothing else needs to run.
 
 ## Install
