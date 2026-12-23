@@ -634,6 +634,14 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       return { ...meta, count: Math.min(rows.length, limit), posts: rows.slice(0, limit) };
     },
 
+    async myMentions({ limit = 30 } = {}) {
+      const [r, owner] = await Promise.all([client.scrapeLive({ kind: 'mentions' }), ownerHandle()]);
+      const me = String(owner || '').toLowerCase().replace('@', '');
+      const posts = r.items.filter((i) => !i.url.toLowerCase().includes(`x.com/${me}/`))
+        .map((i) => ({ url: i.url, author: i.author, text: i.text, metrics: i.metrics }));
+      return { scrapedAt: r.scrapedAt, count: Math.min(posts.length, limit), posts: posts.slice(0, limit) };
+    },
+
     async searchPosts({ query, group, days = 30, limit = 10 } = {}) {
       if (!String(query || '').trim()) throw new Error('query is required');
       const [{ items }, owner] = await Promise.all([client.candidates({ limit: 5000 }), ownerHandle()]);

@@ -396,6 +396,7 @@ async function navigateTabToTweet(tabId, tweetUrl) {
     await waitTabComplete(tabId);
     await new Promise((r) => setTimeout(r, 2500));
   });
+  await assertNoChallenge(tabId);
 }
 
 async function navigateTab(tabId, targetUrl, settleMs = 2000) {
@@ -405,12 +406,32 @@ async function navigateTab(tabId, targetUrl, settleMs = 2000) {
     await waitTabComplete(tabId);
     await new Promise((r) => setTimeout(r, settleMs));
   });
+  await assertNoChallenge(tabId);
+}
+
+/** Stop before touching a page where X is testing for a bot. The tab is left open for the owner to look at.
+ *  Only page chrome is read (URL, captcha frames, headings, dialogs), never posts, which can say anything. */
+async function assertNoChallenge(tabId) {
+  let found = null;
+  try {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+      if (location.pathname.startsWith('/account/access')) return 'account/access page';
+      if (document.querySelector('iframe[src*="arkoselabs"], iframe[src*="funcaptcha"], iframe[src*="recaptcha/api2/bframe"]')) return 'captcha frame';
+      const re = /verify (that )?you.{0,3}re (a )?human|are you a robot|unusual activity|verify your identity|account has been locked/i;
+      const hit = [...document.querySelectorAll('h1, h2, [role="dialog"], [role="alertdialog"], [data-testid="toast"]')]
+        .find((el) => !el.closest('article') && !el.querySelector('article') && re.test(el.innerText || ''));
+      return hit ? hit.innerText.slice(0, 120) : null;
+    } });
+    found = res?.result || null;
+  } catch { /* not a scriptable page */ }
+  if (found) throw new Error(`BOT CHALLENGE: ${found}`);
 }
 
 async function openTab(targetUrl, settleMs = 2000) {
   const tab = await chrome.tabs.create({ url: targetUrl, active: false });
   await waitTabComplete(tab.id);
   await new Promise((r) => setTimeout(r, settleMs));
+  await assertNoChallenge(tab.id);
   return tab;
 }
 
@@ -1064,7 +1085,8 @@ async function composeNewUi(tabId, instruction, mediaFiles, track, ensureCurrent
       input.files = dt.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
       for (let t = 0; t < 60000; t += 500) {
-        if (input.files.length === files.length && (previews() >= files.length || shown() >= before + files.length)) return { attached: files.length };
+        // X's composer empties the input once it has taken the files, so only the previews tell.
+        if (previews() >= files.length || shown() >= before + files.length) return { attached: files.length };
         await new Promise((res) => setTimeout(res, 500));
       }
       return { error: `media preview did not appear (${shown() - before} of ${files.length})` };

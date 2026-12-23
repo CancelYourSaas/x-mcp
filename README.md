@@ -48,6 +48,7 @@ Read
 |---|---|
 | `top_posts {period, group?, limit, fresh?, refresh?}` | "Top 10 posts in buildinpublic right now" |
 | `reply_opportunities {topic?, group?, limit}` | "Reply opportunities about pricing in buildinpublic" |
+| `my_mentions {limit?}` | "Who replied to me? Draft answers" |
 | `search_posts {query, group?, days?}` | "Find posts about churn I've seen this month" |
 | `my_latest_posts {limit}` / `my_replies {}` | "My latest posts" / "What did I already reply to?" |
 | `my_following {handle?, search?, refresh?}` | "Who do I follow?" / "Does @alice follow @bob?" |

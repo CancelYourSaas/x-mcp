@@ -35,6 +35,7 @@ const DEFAULTS = {
   sources: [],
 };
 const SCRAPE_MS = 180e3;
+const CHALLENGE = /bot challenge|captcha|unusual activity|verify your identity|account\/access|account.*locked/i;
 const SEND_MS = 180e3;
 const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
 const EXT_MIME = Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m]));
@@ -100,8 +101,20 @@ class LocalBackend {
   }
 
   async dispatch(instruction, timeoutMs) {
+    // Bot challenge: everything stops until the owner has looked at X and deleted the STOP file.
+    const stop = path.join(path.dirname(this.mediaDir), 'STOP');
+    if (fs.existsSync(stop)) throw Object.assign(new Error(`STOPPED: X showed a bot challenge. Check x.com by hand, then delete ${stop}. (${fs.readFileSync(stop, 'utf8').trim()})`), { notSent: true });
     if (!(await this.connected())) throw Object.assign(new Error(notConnected()), { notSent: true });
-    return this.extension.dispatch(instruction, timeoutMs);
+    const halt = (why) => fs.writeFileSync(stop, `${this.now().toISOString()} ${instruction.type}: ${String(why).slice(0, 300)}\n`);
+    let r;
+    try {
+      r = await this.extension.dispatch(instruction, timeoutMs);
+    } catch (e) {
+      if (CHALLENGE.test(e.message)) halt(e.message);
+      throw e;
+    }
+    if (r?.blocked || CHALLENGE.test(r?.error || '')) halt(r.error || 'blocked');
+    return r;
   }
 
   // The logged-in handle: remembered from any profile read, else read once off the profile.
@@ -450,6 +463,10 @@ class LocalBackend {
       const h = await this.ownHandle();
       instr = { type: 'scrape_feed', searchUrl: `https://x.com/${h}`, profileHandle: h };
       source = 'voice';
+    } else if (kind === 'mentions') { // replies to you, newest first
+      const h = await this.ownHandle();
+      instr = { type: 'scrape_search', searchUrl: `https://x.com/search?q=${encodeURIComponent(`to:${h}`)}&src=typed_query&f=live` };
+      source = 'mention';
     } else if (kind === 'source') {
       const h = cleanHandle(handle);
       instr = { type: 'scrape_feed', searchUrl: `https://x.com/${h}`, profileHandle: h };

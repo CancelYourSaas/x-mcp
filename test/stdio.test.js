@@ -20,7 +20,7 @@ test('the real stdio entrypoint serves tools against the fake dashboard', async 
   const client = new Client({ name: 'stdio-test', version: '0' });
   await client.connect(transport);
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 55);
+  assert.equal(tools.length, 56);
   const res = await client.callTool({ name: 'queue', arguments: {} });
   assert.match(res.content[0].text, /Queued via stdio/);
   const pre = await client.callTool({ name: 'post_all_queued', arguments: {} });
