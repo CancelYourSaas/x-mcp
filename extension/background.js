@@ -2356,7 +2356,7 @@ async function runInstruction(msg) {
     });
     vlog('instruction_done', { id: msg.id, type: msg.type, success: true });
   } catch (err) {
-    if (/^(BOT CHALLENGE|Unusual activity warning detected|X said: .*(unusual activity|captcha|verify your identity|account.{0,20}locked))/i.test(String(err?.message || ''))) challengedAt = Date.now();
+    const challenge = /^(BOT CHALLENGE|Unusual activity warning detected|X said: .*(unusual activity|captcha|verify your identity|account.{0,20}locked))/is.test(String(err?.message || ''));
     const error = String(err?.message || err);
     vlog('instruction_error', { id: msg.id, type: msg.type, error });
     await forceCloseWorker(generation);
@@ -2368,6 +2368,8 @@ async function runInstruction(msg) {
       : undefined;
     await logAction({ instruction: msg, error, ...(errResult ? { result: errResult } : {}) });
     sendWs({ id: msg.id, status: 'error', error, success: false, ...(errResult ? { result: errResult } : {}) });
+    // Set only now, after the cleanup awaits, plus a margin: cancels everything sent before the bridge wrote STOP.
+    if (challenge) challengedAt = Date.now() + 5000;
   }
 }
 

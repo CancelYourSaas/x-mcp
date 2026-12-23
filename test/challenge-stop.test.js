@@ -30,6 +30,13 @@ test('the composer blocker message stops everything too', async () => {
   assert.equal(fs.existsSync(stopFile), true);
 });
 
+test('a multi-line warning from X stops too', async () => {
+  const stopFile = stopIn();
+  const dispatch = stopOnChallenge(async () => { throw new Error('X said: Something happened\nWe noticed unusual activity'); }, stopFile);
+  await assert.rejects(dispatch({ type: 'post' }));
+  assert.equal(fs.existsSync(stopFile), true);
+});
+
 test('user-written text quoted in an error does not stop anything', async () => {
   const stopFile = stopIn();
   const dispatch = stopOnChallenge(async () => { throw new Error('Compose text does not match (composer has "captcha, unusual activity"); not posting'); }, stopFile);
