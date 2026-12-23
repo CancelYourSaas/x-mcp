@@ -479,3 +479,23 @@ test('scheduled community posts: schedule_posts, post and post_thread queue comm
   assert.equal(writes[3].type, 'reply');
   assert.equal(writes[3].communityId, undefined);
 });
+
+test('a community post X did not confirm is looked up on the community page before the profile', async () => {
+  const freshId = String((BigInt(NOW.getTime() - 1288834974657) + 1n) << 22n);
+  const looked = [];
+  const t = setup({
+    post: () => ({}),
+    scrape_feed: (instr) => {
+      looked.push(instr.searchUrl);
+      if (instr.searchUrl === 'https://x.com/i/communities/1493446837214187523') {
+        return { candidates: [{ tweetUrl: `https://x.com/me/status/${freshId}`, text: 'hello community builders' }] };
+      }
+      return { candidates: [] };
+    },
+  });
+  await t.client.putSettings({ communities: [{ id: '1493446837214187523', label: 'Build in Public' }] });
+  const r = await t.core.post({ text: 'hello community builders', community: 'build in public', confirm: true });
+  assert.equal(r.status, 'sent');
+  assert.equal(r.url, `https://x.com/me/status/${freshId}`);
+  assert.equal(looked[0], 'https://x.com/i/communities/1493446837214187523');
+});

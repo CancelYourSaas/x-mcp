@@ -265,7 +265,7 @@ class LocalBackend {
   async write(instr, since, id) {
     const r = await this.dispatch(instr, instr.mediaUrls?.length ? SEND_MS + 120e3 : SEND_MS);
     if (!r.tweetUrl) this.setJob(id, {}); // touch updatedAt so the stale-sending reaper does not take a slow scrape for a dead send
-    const find = () => this.findOwnPost(instr.text, since, instr.type === 'reply', instr.tweetUrl).catch(() => null);
+    const find = () => this.findOwnPost(instr.text, since, instr.type === 'reply', instr.tweetUrl, instr.communityId).catch(() => null);
     let url = r.tweetUrl || await find();
     if (!url) { await new Promise((res) => setTimeout(res, this.lookupRetryMs)); url = await find(); }
     if (!url) throw Object.assign(new Error(`X took the ${instr.type} but its url was not found on your profile`), { result: { attemptedClick: true } });
@@ -343,7 +343,7 @@ class LocalBackend {
   // Your post or reply with this text that is newer than `since` (ms). A reply is looked up in the thread
   // it answers first: X leaves replies to community posts off your with_replies tab (checked 2026-12-13),
   // so the tab alone marked every community reply unconfirmed. A post is read off your profile.
-  async findOwnPost(text, since, reply = false, targetUrl = null) {
+  async findOwnPost(text, since, reply = false, targetUrl = null, communityId = null) {
     const h = await this.ownHandle();
     // letters and digits only: emoji rendered as images, curly vs straight quotes and spacing never break a
     // match. Text with no letters or digits (an emoji-only reply) is compared as written, minus spaces.
@@ -359,7 +359,7 @@ class LocalBackend {
     try { const t = BigInt(tweetKey(targetUrl)); if (t >= minId) minId = t + 1n; } catch { /* no target id */ }
     const pages = reply
       ? [targetUrl && { searchUrl: targetUrl, maxPages: 2, maxCards: 40 }, { searchUrl: `https://x.com/${h}/with_replies`, maxPages: 1, maxCards: 20 }]
-      : [{ searchUrl: `https://x.com/${h}`, maxPages: 1, maxCards: 20 }, { searchUrl: `https://x.com/${h}/with_replies`, maxPages: 1, maxCards: 20 }];
+      : [communityId && { searchUrl: `https://x.com/i/communities/${communityId}`, maxPages: 2, maxCards: 40 }, { searchUrl: `https://x.com/${h}`, maxPages: 1, maxCards: 20 }, { searchUrl: `https://x.com/${h}/with_replies`, maxPages: 1, maxCards: 20 }];
     for (const page of pages.filter(Boolean)) {
       let r;
       try { // profileHandle keeps only your own cards, also on someone else's thread

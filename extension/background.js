@@ -937,7 +937,66 @@ async function isNewXUi(tabId) {
 async function composeNewUi(tabId, instruction, mediaFiles, track, ensureCurrent) {
   const run = async (func, ...args) => (await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', args, func }))?.[0]?.result;
   const id = (String(instruction.tweetUrl || '').match(/status\/(\d+)/) || [])[1];
-  if (instruction.communityId) throw new Error('Posting into a community is not supported on X\'s new layout yet; post without community');
+  if (instruction.communityId) {
+    // We start on https://x.com/i/communities/<id>. Clicking its Post link opens /compose/post
+    // with the community preselected (shown as an audience chip with a "Clear audience" button).
+    // Refuse to post unless that chip is present and matches the community name (never "Everyone").
+    const opened = await run(async () => {
+      const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+      const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const titleName = document.title.replace(/^\(\d+\)\s*/, '').replace(/\s*Community\s*\/\s*X\s*$/i, '').replace(/\s*\/\s*X\s*$/i, '').trim();
+      const headingNames = [...document.querySelectorAll('h1, h2')].map((el) => (el.innerText || '').trim()).filter((t) => t && !/timeline|keyboard shortcuts|what.?s happening|trending|who to follow/i.test(t));
+      const expected = [...new Set([titleName, ...headingNames].filter(Boolean))];
+      const postLink = document.querySelector('a[href="/compose/post"]');
+      if (!postLink) return { ok: false, error: 'community page has no /compose/post link' };
+      postLink.click();
+      let dlg = null;
+      for (let t = 0; t < 15000; t += 250) {
+        dlg = document.querySelector('[role="dialog"]');
+        if (dlg && dlg.querySelector('textarea')) break;
+        await sleep(250);
+      }
+      if (!dlg?.querySelector('textarea')) return { ok: false, error: 'community composer did not open' };
+      // Walk up from the "Clear audience" button until we find its label container (still inside dialog).
+      let clearBtn = null;
+      for (let t = 0; t < 4000; t += 200) {
+        clearBtn = dlg.querySelector('button[aria-label="Clear audience"], button[aria-label*="clear audience" i]');
+        if (clearBtn) break;
+        await sleep(200);
+      }
+      if (!clearBtn) return { ok: false, error: 'Community post refused: composer has no preselected community audience chip ("Clear audience" missing)' };
+      let chipText = '';
+      let matched = false;
+      let node = clearBtn.parentElement;
+      const samples = [];
+      for (let depth = 0; depth < 5 && node && node !== dlg; depth += 1) {
+        const txt = (node.innerText || '').replace(/\s+/g, ' ').trim();
+        if (txt && txt.length <= 160) {
+          samples.push(txt);
+          if (!chipText) chipText = txt;
+          const nTxt = norm(txt);
+          if (expected.some((name) => { const n = norm(name); return n && nTxt.includes(n); })) {
+            chipText = txt;
+            matched = true;
+            break;
+          }
+        }
+        node = node.parentElement;
+      }
+      const normChip = norm(chipText);
+      if (!normChip || /\b(everyone|alla)\b/i.test(chipText)) {
+        return { ok: false, error: `Community post refused: composer audience is "${chipText || 'unknown'}", not the community` };
+      }
+      // On X's late-2026 UI the community chip reads "Posting to Community" alongside the Clear audience button;
+      // also accept a direct match with the community name if present on an ancestor container.
+      const isPostingToCommunity = /^posting to community\b/i.test(chipText);
+      if (!matched && expected.length > 0 && !isPostingToCommunity) {
+        return { ok: false, error: `Community post refused: composer audience "${chipText}" did not match community (${expected.slice(0, 3).join(', ')})` };
+      }
+      return { ok: true, audience: chipText };
+    });
+    if (!opened?.ok) throw new Error(opened?.error || 'Community composer did not open safely');
+  }
   if (instruction.type === 'reply') {
     await chrome.tabs.update(tabId, { url: `https://x.com/compose/post?in_reply_to=${id}` });
     await waitTabComplete(tabId);
