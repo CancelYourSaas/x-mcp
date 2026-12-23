@@ -15,11 +15,12 @@ const post = z.object({
   at: z.string().optional().describe('When to publish: ISO time or local "YYYY-MM-DD HH:mm". Omit for the next free slot in your post window.'),
   imagePath: z.string().optional().describe('Absolute path to a png/jpg/gif/webp (max 5 MB) to attach.'),
   project: z.string().optional().describe('Project name, for the calendar colour and graphs.'),
+  community: z.string().optional().describe('Community name or id to post into instead of your wall (local backend only).'),
 });
 
 const imagesArg = z.array(z.string()).max(4).optional().describe('Absolute paths of media to attach: up to 4 png/jpg/gif/webp images (max 5 MB each), or one mp4/mov/webm video (max 15 MB).');
 const communityArg = z.string().optional().describe('Community name or id to post into instead of your wall (matched ignoring case, spaces and punctuation).');
-const atArg = z.string().optional().describe('Schedule for this time (ISO or local "YYYY-MM-DD HH:mm") instead of posting now. Not combinable with community.');
+const atArg = z.string().optional().describe('Schedule for this time (ISO or local "YYYY-MM-DD HH:mm") instead of posting now. Combining with community requires the local backend.');
 const tweetUrlArg = z.string().describe('https://x.com/<user>/status/<id> of the post or comment.');
 const allowRepeatArg = z.boolean().optional().describe('Allow a second reply to a post already replied to (blocked by default).');
 const handleArg = z.string().describe('X username, with or without @.');
@@ -122,7 +123,7 @@ function createMcpServer(core, { rulesFile } = {}) {
   // ----- publishing: preview unless confirm:true -----
   reg('send_reply', 'Publish a drafted reply right now. Without confirm:true it only returns a preview (exact text and target tweet) and sends nothing.',
     { jobId: z.string(), confirm: confirmArg, longForm: longFormArg, allowRepeat: allowRepeatArg }, (a) => core.sendReply(a));
-  reg('schedule_posts', 'Queue posts for publishing (at an exact time, or the next free slot in your post window when `at` is omitted). Without confirm:true it only returns a preview of texts and times and does nothing. Write the text by writing_rules (kind post).',
+  reg('schedule_posts', 'Queue posts for publishing on your wall or in a community (at an exact time, or the next free slot in your post window when `at` is omitted; community requires the local backend). Without confirm:true it only returns a preview of texts and times and does nothing. Write the text by writing_rules (kind post).',
     { posts: z.array(post).min(1).max(50), confirm: confirmArg, longForm: longFormArg }, (a) => core.schedulePosts(a));
   reg('schedule_replies', 'Queue replies to several posts, spread evenly over the rest of the posting window (postWindowStart to postWindowEnd; 2 to 60 minutes apart, or everyMinutes if given), for the scheduler to send; the chat does not have to stay open if x-mcp keeps running (npm start). Without confirm:true it only returns a preview of texts and times and does nothing. Write the texts by writing_rules (kind reply).',
     { replies: z.array(z.object({ tweetUrl: tweetUrlArg, text: z.string() })).min(1).max(100), everyMinutes: z.number().int().min(1).max(240).optional(), startAt: z.string().optional().describe('First send time (ISO or local "YYYY-MM-DD HH:mm"). Default: in one minute, or the next window opening when outside the window.'), confirm: confirmArg }, (a) => core.scheduleReplies(a));
@@ -134,13 +135,13 @@ function createMcpServer(core, { rulesFile } = {}) {
   reg('remove_from_queue', 'Take a job out of the queue (it becomes a draft again).', { jobId: z.string() }, (a) => core.removeFromQueue(a));
 
   // ----- acting like a user: preview unless confirm:true -----
-  reg('post', 'Post on X as you: now on your wall, in a community, or at a scheduled time, optionally with up to 4 images. 280 characters unless longForm. Without confirm:true it only returns a preview and does nothing. Write the text by writing_rules (kind post).',
+  reg('post', 'Post on X as you: now, at a scheduled time, on your wall, or in a community (combining community + at requires the local backend), optionally with up to 4 images. 280 characters unless longForm. Without confirm:true it only returns a preview and does nothing. Write the text by writing_rules (kind post).',
     { text: z.string(), images: imagesArg, community: communityArg, at: atArg, confirm: confirmArg, longForm: longFormArg }, (a) => core.post(a));
   reg('reply', 'Reply to any post or comment on X as you (give its status URL), optionally with up to 4 images. Without confirm:true it only returns a preview and does nothing. Write the text by writing_rules (kind reply).',
     { tweetUrl: tweetUrlArg, text: z.string(), images: imagesArg, confirm: confirmArg, allowRepeat: allowRepeatArg }, (a) => core.reply(a));
   reg('quote', 'Quote-post a post as you: now, at a time, or as a draft suggestion (draft:true) for review in the dashboard. Write the text by writing_rules (kind post). Find posts worth quoting with source_posts. Without confirm:true (and without draft) it only returns a preview and does nothing; draft:true creates a suggestion at once, nothing queued or published.',
     { tweetUrl: tweetUrlArg, text: z.string(), at: atArg.describe('Schedule for this time (ISO or local "YYYY-MM-DD HH:mm") instead of quoting now. Not combinable with draft.'), draft: z.boolean().optional().describe('true = create a suggestion only (a draft in the dashboard); nothing is queued or published and no confirm is needed.'), confirm: confirmArg }, (a) => core.quote(a));
-  reg('post_thread', 'Post a thread (2 to 25 parts, each 280 characters or fewer) as you: now, in a community, or at a scheduled time. images attach to the first part. Without confirm:true it returns a preview listing every numbered part and does nothing. Write the text by writing_rules (kind post).',
+  reg('post_thread', 'Post a thread (2 to 25 parts, each 280 characters or fewer) as you: now, at a scheduled time, on your wall, or in a community (combining community + at requires the local backend). images attach to the first part. Without confirm:true it returns a preview listing every numbered part and does nothing. Write the text by writing_rules (kind post).',
     { parts: z.array(z.string()).min(2).max(25), images: imagesArg, community: communityArg, at: atArg, confirm: confirmArg }, (a) => core.postThread(a));
   reg('repost', 'Repost (retweet) a post as you, or undo:true to remove your repost (through the extension). Without confirm:true it only returns a preview and does nothing.',
     { tweetUrl: tweetUrlArg, undo: z.boolean().optional(), confirm: confirmArg }, (a) => core.repost(a));

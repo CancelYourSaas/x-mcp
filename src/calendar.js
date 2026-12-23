@@ -35,6 +35,7 @@ function buildCalendar(jobs, { from, to, projectOf = () => null }) {
       id: j.id, text: j.text, status: j.status, kind: j.status === 'done' ? 'sent' : 'scheduled',
       at: new Date(when).toISOString(), project: projectOf(j.id), url: j.publishedUrl || null,
       mediaUrls: j.mediaUrls || [], metrics: j.metrics || null,
+      ...(j.communityId ? { communityId: j.communityId } : {}),
     });
     total += 1;
   }

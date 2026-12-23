@@ -414,3 +414,68 @@ test('trend posts: once a day, written from today\'s viral posts, queued; bad dr
   await t.client.tick();
   assert.equal(seen.length, 2);
 });
+
+test('scheduled community posts: schedule_posts, post and post_thread queue communityId and tick dispatches it', async () => {
+  const t = setup();
+  const comm = { id: '1493446837214187523', label: 'Build in Public', url: 'https://x.com/i/communities/1493446837214187523' };
+  await t.client.putSettings({ communities: [comm] });
+  const at1 = new Date(+NOW + 10 * 60e3).toISOString();
+  const at2 = new Date(+NOW + 20 * 60e3).toISOString();
+  const at3 = new Date(+NOW + 30 * 60e3).toISOString();
+
+  // Unknown community rejected in schedule_posts
+  await assert.rejects(t.core.schedulePosts({ posts: [{ text: 'hello builders', at: at1, community: 'nope' }] }), /unknown community.*Build in Public/i);
+
+  // schedule_posts preview + confirm
+  const prev = await t.core.schedulePosts({ posts: [{ text: 'what are you shipping today', at: at1, community: 'build in public' }] });
+  assert.equal(prev.status, 'preview');
+  assert.deepEqual(prev.posts[0].community, { id: comm.id, label: comm.label });
+  assert.equal(t.extension.sent.length, 0);
+
+  const sched = await t.core.schedulePosts({ posts: [{ text: 'what are you shipping today', at: at1, community: 'build in public' }], confirm: true });
+  assert.equal(sched.status, 'scheduled');
+  assert.deepEqual(sched.scheduled[0].community, { id: comm.id, label: comm.label });
+  assert.equal(t.extension.sent.length, 0); // queued, not sent immediately
+
+  // post with both community and at queues instead of sending immediately
+  const pPrev = await t.core.post({ text: 'second community check-in', community: 'buildinpublic', at: at2 });
+  assert.equal(pPrev.status, 'preview');
+  assert.match(pPrev.instruction, /in the community Build in Public at/);
+  const pRes = await t.core.post({ text: 'second community check-in', community: 'buildinpublic', at: at2, confirm: true });
+  assert.equal(pRes.status, 'scheduled');
+  assert.equal(t.extension.sent.length, 0);
+
+  // post_thread with both community and at queues instead of sending immediately
+  const thRes = await t.core.postThread({ parts: ['part one of community thread', 'part two'], community: 'buildinpublic', at: at3, confirm: true });
+  assert.equal(thRes.status, 'scheduled');
+  assert.equal(t.extension.sent.length, 0);
+
+  // queue() and calendar() expose communityId
+  const q = await t.core.queue();
+  assert.equal(q.items.length, 3);
+  assert.ok(q.items.every((j) => j.communityId === comm.id));
+  const day = '2026-10-01';
+  const cal = await t.core.calendar({ from: day, to: day });
+  assert.ok(cal.days[0].items.every((j) => j.communityId === comm.id));
+
+  // tick sends each due job with communityId (thread sends communityId on part 0 only)
+  t.clock.now = new Date(Date.parse(at1) + 1000);
+  await t.client.tick();
+  t.clock.now = new Date(Date.parse(at2) + 1000);
+  await t.client.tick();
+  t.clock.now = new Date(Date.parse(at3) + 1000);
+  await t.client.tick();
+
+  const writes = t.extension.sent.filter((i) => i.type === 'post' || i.type === 'reply');
+  assert.equal(writes[0].type, 'post');
+  assert.equal(writes[0].text, 'what are you shipping today');
+  assert.equal(writes[0].communityId, comm.id);
+  assert.equal(writes[1].type, 'post');
+  assert.equal(writes[1].text, 'second community check-in');
+  assert.equal(writes[1].communityId, comm.id);
+  assert.equal(writes[2].type, 'post');
+  assert.equal(writes[2].text, 'part one of community thread');
+  assert.equal(writes[2].communityId, comm.id);
+  assert.equal(writes[3].type, 'reply');
+  assert.equal(writes[3].communityId, undefined);
+});

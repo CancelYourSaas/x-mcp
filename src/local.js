@@ -172,7 +172,7 @@ class LocalBackend {
     return j;
   }
 
-  async createJob({ text, mediaUrls, mode = 'external', group = null, type = 'post', texts, tweetUrl }) {
+  async createJob({ text, mediaUrls, mode = 'external', group = null, type = 'post', texts, tweetUrl, communityId = null }) {
     const at = this.now().toISOString();
     const item = {
       id: `j${crypto.randomBytes(6).toString('hex')}`,
@@ -180,6 +180,7 @@ class LocalBackend {
       mode: type === 'quote' ? 'source-quote' : mode,
       status: 'draft', text, group, createdAt: at, updatedAt: at,
       ...(texts ? { texts } : {}), ...(tweetUrl ? { tweetUrl } : {}), ...(mediaUrls?.length ? { mediaUrls } : {}),
+      ...(communityId ? { communityId } : {}),
     };
     this.doc.update((d) => { d.jobs.push(item); });
     return { item: { ...item } };
@@ -204,9 +205,9 @@ class LocalBackend {
     }) };
   }
 
-  async queueJob(id, { scheduledFor, sendNow, gapMinutes } = {}) {
+  async queueJob(id, { scheduledFor, sendNow, gapMinutes, communityId } = {}) {
     if (sendNow) return this.sendNow(id);
-    return { item: this.setJob(id, { status: 'queued', scheduledFor: scheduledFor || this.nextSlot(), error: null, missed: false, ...(gapMinutes ? { gapMinutes } : {}) }) };
+    return { item: this.setJob(id, { status: 'queued', scheduledFor: scheduledFor || this.nextSlot(), error: null, missed: false, ...(gapMinutes ? { gapMinutes } : {}), ...(communityId ? { communityId } : {}) }) };
   }
 
   // Next free slot: postsPerDay evenly spread over the post window, skipping days that are full.

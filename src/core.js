@@ -145,6 +145,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         if (requireFuture && new Date(at) <= now()) throw new Error(`${label}: time ${p.at} is in the past`);
       }
       const project = requireProject(p.project);
+      const community = p.community ? String(p.community).trim() : null;
       let dataUrl = null;
       let image = null;
       if (p.imageDataUrl) {
@@ -155,7 +156,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
         try { dataUrl = readImage(p.imagePath); } catch (e) { throw new Error(`${label}: ${e.message}`); }
         image = p.imagePath;
       }
-      return { text, at, project, dataUrl, image };
+      return { text, at, project, community, dataUrl, image };
     });
   }
 
@@ -255,8 +256,8 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
   // Creates a draft and checks the server stored exactly what was asked (an old server ignored
   // `type` and made a standalone post out of a reply). On any difference the draft is skipped and
   // nothing is sent, queued or posted to a community.
-  async function createVerified({ type = 'post', text, texts, tweetUrl, mediaUrls }) {
-    const { item } = await client.createJob({ type, text, texts, tweetUrl, mediaUrls });
+  async function createVerified({ type = 'post', text, texts, tweetUrl, mediaUrls, communityId }) {
+    const { item } = await client.createJob({ type, text, texts, tweetUrl, mediaUrls, communityId });
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     // how the dashboard stores each kind: a thread is a post with texts, a quote a post with mode source-quote
     const storedType = type === 'reply' ? 'reply' : 'post';
@@ -267,6 +268,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     if (type === 'quote' && item?.mode !== 'source-quote') problems.push(`mode ${item?.mode} instead of source-quote`);
     if (type === 'thread' && !same(item?.texts, texts)) problems.push('texts do not match');
     if (type === 'post' && (item?.texts?.length || item?.mode === 'source-quote')) problems.push('stored as a thread or quote');
+    if (communityId && item?.communityId !== communityId) problems.push('communityId does not match');
     if (problems.length) {
       let skipped = 'skipped';
       try { await client.skip(item.id); } catch (err) { skipped = `COULD NOT BE SKIPPED (${err.message}); delete or skip it by hand`; }
@@ -298,11 +300,11 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       if (!g.ok) throw new Error(texts ? `part ${i + 1}: ${g.error}` : g.error);
     });
     const imgs = loadImages(images);
-    if (community && at) throw new Error('community posts cannot be scheduled with at: send to the community now, or schedule on your wall without community');
+    if (community && at && !client.local) throw new Error('scheduled community posts need the local backend: cannot combine community with at on the remote dashboard backend');
     const when = parseWhen(at);
     const comm = community ? await resolveCommunity(community) : null;
     if (kind === 'reply') { await assertNotReplied(tweetUrl, { allowRepeat, text: parts[0] }); await assertAuthorCap(tweetUrl, { allowRepeat, at }); }
-    const where = comm ? `in the community ${comm.label}` : when ? `on your timeline at ${when}` : 'on your timeline right now';
+    const where = comm && when ? `in the community ${comm.label} at ${when}` : comm ? `in the community ${comm.label}` : when ? `on your timeline at ${when}` : 'on your timeline right now';
     const what = { post: 'post', reply: `reply to ${tweetUrl}`, quote: `quote of ${tweetUrl}`, thread: `${parts.length}-part thread` }[kind];
     const summary = {
       kind, ...(texts ? { parts: parts.map((t, i) => ({ n: i + 1, text: t })) } : { text: parts[0] }),
@@ -321,11 +323,11 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     }
     const mediaUrls = [];
     for (const i of imgs) mediaUrls.push((await client.uploadMedia(i.dataUrl)).url);
-    const item = await createVerified({ type: kind, text: parts[0], texts, tweetUrl, mediaUrls });
+    const item = await createVerified({ type: kind, text: parts[0], texts, tweetUrl, mediaUrls, communityId: when && comm ? comm.id : undefined });
     let sent;
     try {
-      if (comm) sent = await client.sendToCommunity(item.id, comm.id);
-      else if (when) await client.queueJob(item.id, { scheduledFor: when });
+      if (when) await client.queueJob(item.id, { scheduledFor: when, ...(comm ? { communityId: comm.id } : {}) });
+      else if (comm) sent = await client.sendToCommunity(item.id, comm.id);
       else sent = await client.sendNow(item.id);
     } catch (err) {
       if (/unconfirmed/.test(err.message)) throw err; // may be live: never suggest a resend
@@ -802,6 +804,7 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
       const out = items.map((j) => ({
         id: j.id, type: j.type, status: j.status, text: j.text, scheduledFor: j.scheduledFor || null,
         targetUrl: j.tweetUrl || null, project: projectOf(j.id),
+        ...(j.communityId ? { communityId: j.communityId } : {}),
         ...(j.missed ? { missed: 'x-mcp was not running at this time: reschedule or send_now it' } : {}), ...(j.error ? { error: j.error } : {}),
       }));
       return { count: out.length, items: out, ...(failed.length ? { failed } : {}) };
@@ -894,18 +897,29 @@ function createCore({ client, store, cache = createCache({ enabled: false }), ex
     // ---------- publishing (confirm required) ----------
     async schedulePosts({ posts, confirm = false, longForm = false }) {
       const checked = validatePosts(posts, { longForm });
-      const preview = checked.map((p) => ({ text: p.text, at: p.at || BEST_SLOT, project: p.project, image: p.image }));
+      if (checked.some((p) => p.community) && !client.local) {
+        throw new Error('scheduled community posts need the local backend: cannot schedule community posts on the remote dashboard backend');
+      }
+      const resolved = [];
+      for (const p of checked) resolved.push({ ...p, comm: p.community ? await resolveCommunity(p.community) : null });
+      const preview = resolved.map((p) => ({
+        text: p.text, at: p.at || BEST_SLOT, project: p.project, image: p.image,
+        ...(p.comm ? { community: p.comm } : {}),
+      }));
       if (!confirm) {
         return { status: 'preview', count: preview.length, posts: preview, instruction: `${CONFIRM} This will queue ${preview.length} post(s) for publishing on X.` };
       }
       const scheduled = [];
       try {
-        for (const p of checked) {
+        for (const p of resolved) {
           const mediaUrls = await uploadAll(p.dataUrl);
-          const item = await createVerified({ text: p.text, mediaUrls });
+          const item = await createVerified({ text: p.text, mediaUrls, communityId: p.comm?.id });
           if (p.project) store.tagJob(item.id, p.project);
-          const q = await client.queueJob(item.id, { scheduledFor: p.at || undefined });
-          scheduled.push({ jobId: item.id, text: p.text, scheduledFor: q.item?.scheduledFor || p.at, project: p.project });
+          const q = await client.queueJob(item.id, { scheduledFor: p.at || undefined, ...(p.comm ? { communityId: p.comm.id } : {}) });
+          scheduled.push({
+            jobId: item.id, text: p.text, scheduledFor: q.item?.scheduledFor || p.at, project: p.project,
+            ...(p.comm ? { community: p.comm } : {}),
+          });
         }
       } catch (err) {
         throw new Error(`scheduled ${scheduled.length} of ${checked.length} before failing: ${err.message}`);
