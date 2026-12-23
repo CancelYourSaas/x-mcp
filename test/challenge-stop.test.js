@@ -4,19 +4,28 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { LocalBackend } = require('../src/local');
+const { stopOnChallenge } = require('../src/bridge');
+
+const stopIn = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'xstop-')), 'STOP');
 
 test('a bot challenge stops every later X action until the STOP file is deleted', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xstop-'));
+  const stopFile = stopIn();
   let calls = 0;
   let fail = true;
-  const fake = { mediaDir: path.join(dir, 'media'), now: () => new Date(), connected: async () => true, extension: { dispatch: async () => { calls++; if (fail) throw new Error('BOT CHALLENGE: captcha frame'); return {}; } } };
-  const run = () => LocalBackend.prototype.dispatch.call(fake, { type: 'scrape_feed' }, 1);
-  await assert.rejects(run, /BOT CHALLENGE/);
-  await assert.rejects(run, /STOPPED/);
+  const dispatch = stopOnChallenge(async () => { calls++; if (fail) throw new Error('BOT CHALLENGE: captcha frame'); return {}; }, stopFile);
+  await assert.rejects(dispatch({ type: 'scrape_feed' }), /BOT CHALLENGE/);
+  for (const type of ['follow', 'like', 'delete_post', 'post']) await assert.rejects(dispatch({ type }), /STOPPED/);
   assert.equal(calls, 1);
   fail = false;
-  fs.rmSync(path.join(dir, 'STOP'));
-  await run();
-  assert.equal(calls, 2);
+  await dispatch({ type: 'reload_extension' }); // still allowed, to load a fixed extension
+  fs.rmSync(stopFile);
+  await dispatch({ type: 'post' });
+  assert.equal(calls, 3);
+});
+
+test('user-written text quoted in an error does not stop anything', async () => {
+  const stopFile = stopIn();
+  const dispatch = stopOnChallenge(async () => { throw new Error('Compose text does not match (composer has "captcha, unusual activity"); not posting'); }, stopFile);
+  await assert.rejects(dispatch({ type: 'post' }), /does not match/);
+  assert.equal(fs.existsSync(stopFile), false);
 });

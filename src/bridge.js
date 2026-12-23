@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const http = require('http');
 const { WebSocketServer, WebSocket } = require('ws');
 
@@ -90,7 +91,32 @@ function remoteBridge(port) {
   };
 }
 
-function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {}, onProfile = () => {}, retryMs = 5000 } = {}) {
+// Errors the extension writes itself; anchored, so post or composer text quoted in an error cannot trip it.
+const CHALLENGE = /^(BOT CHALLENGE|X said: .*(unusual activity|captcha|verify your identity|account.{0,20}locked))/i;
+
+// Bot challenge: everything stops until the owner has looked at X and deleted the STOP file. It wraps the bridge's
+// one dispatch, so direct tool calls and other processes (POST /dispatch) are stopped too.
+function stopOnChallenge(dispatch, stopFile) {
+  return async (instruction, timeoutMs) => {
+    if (instruction.type === 'reload_extension') return dispatch(instruction, timeoutMs);
+    if (fs.existsSync(stopFile)) throw Object.assign(new Error(`STOPPED: X showed a bot challenge. Check x.com by hand, then delete ${stopFile}. (${fs.readFileSync(stopFile, 'utf8').trim()})`), { notSent: true });
+    const halt = (why) => {
+      fs.mkdirSync(require('path').dirname(stopFile), { recursive: true });
+      fs.writeFileSync(stopFile, `${new Date().toISOString()} ${instruction.type}: ${String(why).slice(0, 300)}\n`);
+    };
+    let r;
+    try {
+      r = await dispatch(instruction, timeoutMs);
+    } catch (e) {
+      if (CHALLENGE.test(e.message)) halt(e.message);
+      throw e;
+    }
+    if (r?.blocked || CHALLENGE.test(r?.error || '')) halt(r.error || 'blocked');
+    return r;
+  };
+}
+
+function createExtensionBridge({ stopFile = require('path').join(require('./config').loadConfig().dataDir, 'STOP'), port = Number(process.env.X_MCP_EXT_PORT) || DEFAULT_PORT, host = '127.0.0.1', onAccount = () => {}, onProfile = () => {}, retryMs = 5000 } = {}) {
   const sockets = new Set();
   const pending = new Map();
   let rejected = null; // last extension origin turned away, so status can say why nothing connects
@@ -103,7 +129,7 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
     return !!liveSocket();
   }
 
-  function dispatch(instruction, timeoutMs = 90000) {
+  function sendToExtension(instruction, timeoutMs = 90000) {
     const socket = liveSocket();
     if (!socket) return Promise.reject(Object.assign(new Error(notConnected() + rejectedHint(rejected)), { notSent: true }));
     const id = instruction.id || `x-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -125,6 +151,8 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
       socket.send(JSON.stringify({ ...instruction, id, approved: true }));
     });
   }
+
+  const dispatch = stopOnChallenge(sendToExtension, stopFile);
 
   const server = http.createServer((req, res) => {
     const remote = req.socket.remoteAddress || '';
@@ -221,4 +249,4 @@ function createExtensionBridge({ port = Number(process.env.X_MCP_EXT_PORT) || DE
   });
 }
 
-module.exports = { createExtensionBridge, DEFAULT_PORT, EXT_DIR, EXT_PATH, EXTENSION_ID, extensionIdFromKey, notConnected, rejectedHint };
+module.exports = { stopOnChallenge, createExtensionBridge, DEFAULT_PORT, EXT_DIR, EXT_PATH, EXTENSION_ID, extensionIdFromKey, notConnected, rejectedHint };

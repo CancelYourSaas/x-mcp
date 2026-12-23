@@ -367,6 +367,8 @@ async function openWorkerTab(targetUrl, settleMs = 2800, generation = instructio
   await new Promise((r) => setTimeout(r, settleMs));
   const ready = await chrome.tabs.get(tab.id);
   vlog('worker_tab_ready', { tabId: tab.id, url: ready?.url || null });
+  if (settleMs < 2000) await new Promise((r) => setTimeout(r, 2000 - settleMs)); // a challenge needs time to render
+  await assertNoChallenge(tab.id);
   return { tab: ready };
 }
 
@@ -418,9 +420,11 @@ async function assertNoChallenge(tabId) {
       if (location.pathname.startsWith('/account/access')) return 'account/access page';
       if (document.querySelector('iframe[src*="arkoselabs"], iframe[src*="funcaptcha"], iframe[src*="recaptcha/api2/bframe"]')) return 'captcha frame';
       const re = /verify (that )?you.{0,3}re (a )?human|are you a robot|unusual activity|verify your identity|account has been locked/i;
-      const hit = [...document.querySelectorAll('h1, h2, [role="dialog"], [role="alertdialog"], [data-testid="toast"]')]
-        .find((el) => !el.closest('article') && !el.querySelector('article') && re.test(el.innerText || ''));
-      return hit ? hit.innerText.slice(0, 120) : null;
+      // Text anyone can write (posts, composer text, profile and community names) must not trip this: only X's own
+      // dialogs and toasts, plus headings on a page without the app's Home link (an interstitial).
+      const sel = `[role="dialog"], [role="alertdialog"], [data-testid="toast"]${document.querySelector('a[href="/home"]') ? '' : ', h1, h2'}`;
+      const hit = [...document.querySelectorAll(sel)].some((el) => !el.closest('article') && !el.querySelector('article, textarea, [contenteditable="true"]') && re.test(el.innerText || ''));
+      return hit ? 'verification text' : null;
     } });
     found = res?.result || null;
   } catch { /* not a scriptable page */ }
@@ -1021,6 +1025,7 @@ async function composeNewUi(tabId, instruction, mediaFiles, track, ensureCurrent
   if (instruction.type === 'reply') {
     await chrome.tabs.update(tabId, { url: `https://x.com/compose/post?in_reply_to=${id}` });
     await waitTabComplete(tabId);
+    await assertNoChallenge(tabId);
   } else if (instruction.type === 'quote') {
     const opened = await run(async (sid) => {
       const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -1117,6 +1122,7 @@ async function composeNewUi(tabId, instruction, mediaFiles, track, ensureCurrent
   if (!st.button) throw new Error(`no ${instruction.type === 'reply' ? 'Reply' : 'Post'} button in the composer; not posting`);
   if (!st.enabled) throw new Error(`${st.button} button stayed disabled; not posting`);
 
+  await assertNoChallenge(tabId);
   ensureCurrent();
   track.attemptedClick = true;
   const sent = await run(async (skipId, re) => {
@@ -1357,8 +1363,9 @@ async function runOnXContent(instruction, generation = instructionGeneration, tr
                 return 'Unusual activity warning detected';
               }
             }
-            const roots = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="alert"], [data-testid]');
+            const roots = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="alert"], [data-testid="toast"]');
             for (const el of roots) {
+              if (el.closest('article') || el.querySelector('article, textarea, [contenteditable="true"]')) continue; // user-written text
               const text = (el.innerText || el.textContent || '').trim();
               if (text && text.length < 800 && blockerRe.test(text)) {
                 return 'Unusual activity warning detected';

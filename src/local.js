@@ -35,7 +35,6 @@ const DEFAULTS = {
   sources: [],
 };
 const SCRAPE_MS = 180e3;
-const CHALLENGE = /bot challenge|captcha|unusual activity|verify your identity|account\/access|account.*locked/i;
 const SEND_MS = 180e3;
 const MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
 const EXT_MIME = Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m]));
@@ -101,20 +100,8 @@ class LocalBackend {
   }
 
   async dispatch(instruction, timeoutMs) {
-    // Bot challenge: everything stops until the owner has looked at X and deleted the STOP file.
-    const stop = path.join(path.dirname(this.mediaDir), 'STOP');
-    if (fs.existsSync(stop)) throw Object.assign(new Error(`STOPPED: X showed a bot challenge. Check x.com by hand, then delete ${stop}. (${fs.readFileSync(stop, 'utf8').trim()})`), { notSent: true });
     if (!(await this.connected())) throw Object.assign(new Error(notConnected()), { notSent: true });
-    const halt = (why) => fs.writeFileSync(stop, `${this.now().toISOString()} ${instruction.type}: ${String(why).slice(0, 300)}\n`);
-    let r;
-    try {
-      r = await this.extension.dispatch(instruction, timeoutMs);
-    } catch (e) {
-      if (CHALLENGE.test(e.message)) halt(e.message);
-      throw e;
-    }
-    if (r?.blocked || CHALLENGE.test(r?.error || '')) halt(r.error || 'blocked');
-    return r;
+    return this.extension.dispatch(instruction, timeoutMs);
   }
 
   // The logged-in handle: remembered from any profile read, else read once off the profile.
@@ -484,6 +471,8 @@ class LocalBackend {
     const r = await this.dispatch({ ...instr, source, group, maxPages: pages, maxCards: 40 * pages }, SCRAPE_MS);
     const scrapedAt = this.now().toISOString();
     const items = (r.candidates || []).map((c) => { const { authorAvatarB64, ...metrics } = c.metrics || {}; return { url: c.tweetUrl, text: c.text, author: c.author, metrics, group }; });
+    // Mentions are strangers talking to you: returned, never stored, so they cannot feed what gets written and posted.
+    if (kind === 'mentions') return { items, scrapedAt };
     this.doc.update((d) => {
       if (r.profile?.handle && kind === 'profile') d.profile.handle = cleanHandle(r.profile.handle);
       for (const it of items) {
