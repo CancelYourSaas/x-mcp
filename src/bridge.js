@@ -92,7 +92,7 @@ function remoteBridge(port) {
 }
 
 // Errors the extension writes itself; anchored, so post or composer text quoted in an error cannot trip it.
-const CHALLENGE = /^(BOT CHALLENGE|X said: .*(unusual activity|captcha|verify your identity|account.{0,20}locked))/i;
+const CHALLENGE = /^(BOT CHALLENGE|Unusual activity warning detected|X said: .*(unusual activity|captcha|verify your identity|account.{0,20}locked))/i;
 
 // Bot challenge: everything stops until the owner has looked at X and deleted the STOP file. It wraps the bridge's
 // one dispatch, so direct tool calls and other processes (POST /dispatch) are stopped too.

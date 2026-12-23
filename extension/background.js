@@ -2227,6 +2227,8 @@ async function runAccountAction(instruction, generation) {
 }
 
 let instructionQueue = Promise.resolve();
+// A challenge cancels whatever was already waiting in the queue; the bridge's STOP file refuses everything after.
+let challengedAt = 0;
 
 async function handleInstruction(msg) {
   const actionable =
@@ -2243,7 +2245,11 @@ async function handleInstruction(msg) {
   if (!actionable) return;
 
   // Serialize so harvest bursts do not race tab navigation
-  instructionQueue = instructionQueue.then(() => runInstruction(msg)).catch(() => {});
+  const received = Date.now();
+  instructionQueue = instructionQueue.then(() => {
+    if (received > challengedAt) return runInstruction(msg);
+    sendWs({ id: msg.id, status: 'error', error: 'Stopped: X showed a bot challenge', result: { attemptedClick: false, submitted: false } });
+  }).catch(() => {});
   return instructionQueue;
 }
 
@@ -2350,6 +2356,7 @@ async function runInstruction(msg) {
     });
     vlog('instruction_done', { id: msg.id, type: msg.type, success: true });
   } catch (err) {
+    if (/^(BOT CHALLENGE|Unusual activity warning detected|X said: .*(unusual activity|captcha|verify your identity|account.{0,20}locked))/i.test(String(err?.message || ''))) challengedAt = Date.now();
     const error = String(err?.message || err);
     vlog('instruction_error', { id: msg.id, type: msg.type, error });
     await forceCloseWorker(generation);

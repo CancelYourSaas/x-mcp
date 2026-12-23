@@ -23,6 +23,13 @@ test('a bot challenge stops every later X action until the STOP file is deleted'
   assert.equal(calls, 3);
 });
 
+test('the composer blocker message stops everything too', async () => {
+  const stopFile = stopIn();
+  const dispatch = stopOnChallenge(async () => { throw new Error('Unusual activity warning detected'); }, stopFile);
+  await assert.rejects(dispatch({ type: 'reply' }), /Unusual activity/);
+  assert.equal(fs.existsSync(stopFile), true);
+});
+
 test('user-written text quoted in an error does not stop anything', async () => {
   const stopFile = stopIn();
   const dispatch = stopOnChallenge(async () => { throw new Error('Compose text does not match (composer has "captcha, unusual activity"); not posting'); }, stopFile);
